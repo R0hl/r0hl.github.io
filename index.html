@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kinotéka</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+  <aside class="sidebar">
+    <div class="brand">🎬  Kinotéka</div>
+    <button class="nav" id="navSearch" data-page="search" type="button"></button>
+    <button class="nav" id="navList" data-page="list" type="button"></button>
+    <div class="spacer"></div>
+    <button class="nav" id="navSettings" type="button"></button>
+    <div class="credit muted small" id="creditSide"></div>
+  </aside>
+
+  <main class="content">
+
+    <!-- ===== Záložka 1: Vyhledávání ===== -->
+    <section class="page active" id="pageSearch">
+      <div class="toolbar">
+        <input id="q" type="search" autocomplete="off" class="grow-input">
+        <select id="typeSel"></select>
+        <button id="genreBtn" class="btn" type="button"></button>
+        <select id="ratingSel"></select>
+        <button id="resetBtn" class="btn" type="button"></button>
+      </div>
+
+      <div class="status muted" id="searchStatus"></div>
+
+      <div class="panel notice" id="searchNotice" hidden>
+        <div id="noticeText"></div>
+        <button id="noticeBtn" class="btn primary" type="button"></button>
+      </div>
+
+      <div class="split">
+        <div class="left">
+          <div class="grid" id="searchGrid"></div>
+          <div class="more-row"><button id="moreBtn" class="btn" type="button" hidden></button></div>
+        </div>
+        <div class="detail" id="searchDetail"></div>
+      </div>
+    </section>
+
+    <!-- ===== Záložka 2: Můj seznam ===== -->
+    <section class="page" id="pageList">
+      <div class="toolbar">
+        <h1 class="h1" id="libTitle"></h1>
+        <select id="libMode"></select>
+        <input id="libFilter" type="search" class="filter-input">
+      </div>
+
+      <div class="split">
+        <div class="left">
+          <div class="grid" id="libGrid"></div>
+          <div class="empty muted" id="libEmpty" hidden></div>
+        </div>
+        <div class="detail" id="libDetail"></div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- Výběr žánrů (popup) -->
+<div class="popup" id="genrePopup" hidden></div>
+
+<!-- Nastavení -->
+<dialog id="settingsDlg">
+  <h2 id="setTitle"></h2>
+
+  <div class="field">
+    <label id="lblKey" for="setKey"></label>
+    <div class="row">
+      <input id="setKey" type="password" autocomplete="off" spellcheck="false" class="grow-input">
+      <label class="inline"><input type="checkbox" id="setShowKey"><span id="lblShowKey"></span></label>
+    </div>
+  </div>
+
+  <div class="field">
+    <label id="lblLang" for="setLang"></label>
+    <select id="setLang"></select>
+  </div>
+
+  <div class="field">
+    <span id="lblWatch" class="muted"></span>
+    <label class="inline"><input type="checkbox" id="setResume"><span id="lblResume"></span></label>
+  </div>
+
+  <div class="row wrap">
+    <button type="button" class="btn" id="btnExport"></button>
+    <button type="button" class="btn" id="btnImport"></button>
+    <input type="file" id="importFile" accept="application/json,.json" hidden>
+  </div>
+
+  <p class="muted small" id="dataWhere"></p>
+  <p class="muted small" id="creditText"></p>
+
+  <div class="dlg-actions">
+    <button type="button" class="btn" id="setCancel"></button>
+    <button type="button" class="btn primary" id="setSave"></button>
+  </div>
+</dialog>
+
+<!-- Obecná hlášení (místo QMessageBox) -->
+<dialog id="msgDlg">
+  <h3 id="msgTitle"></h3>
+  <p id="msgText"></p>
+  <div class="dlg-actions"><button type="button" class="btn primary" id="msgOk"></button></div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
