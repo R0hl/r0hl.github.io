@@ -1,29 +1,23 @@
+/* Kinotéka – statická verze (HTML + CSS + JS, bez serveru).
+ * Seznam, rozkoukané tituly a nastavení jsou v localStorage tohoto prohlížeče.
+ * TMDB se volá přímo z prohlížeče (klíč z config.js). */
 "use strict";
 
-/* ==========================================================================
-   KONFIGURACE
-   ========================================================================== */
-
-// TMDB klíč (v3 API key nebo Read Access Token). Můžeš ho sem vložit natvrdo,
-// nebo ho zadat v Nastavení (uloží se do localStorage prohlížeče).
-const DEFAULT_TMDB_KEY = "";
-
+/* ── Konstanty ──────────────────────────────────────────── */
+const CFG = window.KINOTEKA_CONFIG || {};
+const TMDB_API_KEY = String(CFG.TMDB_API_KEY || "").trim();
 const TMDB_BASE = "https://api.themoviedb.org/3";
 const TMDB_IMG = "https://image.tmdb.org/t/p/";
-
-// Adresy přehrávačů – otevírají se v nové záložce.
-// Proměnné: {imdb_id}, {tmdb_id}, {type}, {season}, {episode}
+const TMDB_TIMEOUT_MS = 15000;
+const CACHE_TTL_MS = 600000;
+const CACHE_MAX = 2000;
 const EMBED_MOVIE = "https://vidsrc.mov/embed/movie/{imdb_id}";
 const EMBED_TV = "https://vidsrc.mov/embed/tv/{imdb_id}/{season}/{episode}";
+const MAX_WATCHLIST = 300;
+const MAX_PROGRESS = 150;
+const STORE_KEYS = { settings: "kinoteka.settings", watchlist: "kinoteka.watchlist", progress: "kinoteka.progress" };
 
-const APP_NAME = "Kinoteka";
-const SETTINGS_KEY = "kinoteka.settings";
-const DB_KEY = "kinoteka.db";
-const FALLBACK_SEASONS = 10;
-const FALLBACK_EPISODES = 30;
-const RATING_VALUES = [0, 5, 6, 6.5, 7, 7.5, 8, 8.5, 9];
-
-// (název, id žánru pro filmy, id žánru pro seriály) – null = typ žánr nemá
+// (interní název, id žánru pro filmy, id žánru pro seriály) – null = typ žánr nemá
 const GENRES = [
   ["Akční", 28, 10759], ["Dobrodružný", 12, 10759], ["Animovaný", 16, 16],
   ["Komedie", 35, 35], ["Krimi", 80, 80], ["Dokumentární", 99, 99], ["Drama", 18, 18],
@@ -33,7 +27,20 @@ const GENRES = [
   ["Válečný", 10752, 10768], ["Western", 37, 37], ["Pro děti", null, 10762],
   ["Reality show", null, 10764],
 ];
-const GENRE_IDS = Object.fromEntries(GENRES.map(([n, m, t]) => [n, { movie: m, tv: t }]));
+const GENRE_IDS = Object.fromEntries(GENRES.map(([name, m, t]) => [name, { movie: m, tv: t }]));
+const RATING_VALUES = [0, 5, 6, 6.5, 7, 7.5, 8, 8.5, 9];
+const LANGS = ["cs-CZ", "en-US"];
+const DEFAULT_LANG = "cs-CZ";
+const POSTER_RE = /^\/[A-Za-z0-9_\-]{1,100}\.(?:jpg|png)$/;
+const IMDB_RE = /^tt\d{1,12}$/;
+
+const FALLBACK_SEASONS = 10;
+const FALLBACK_EPISODES = 30;
+const PROGRESS_SAVE_MS = 15000;
+const DONE_RATIO = 0.92;
+const LOADING_TIMEOUT_MS = 15000;
+const VIEWS = ["search", "list", "watch", "settings"];
+
 const GENRE_EN = {
   "Akční": "Action", "Dobrodružný": "Adventure", "Animovaný": "Animation",
   "Komedie": "Comedy", "Krimi": "Crime", "Dokumentární": "Documentary", "Drama": "Drama",
@@ -43,317 +50,186 @@ const GENRE_EN = {
   "Reality show": "Reality",
 };
 
-/* ==========================================================================
-   PŘEKLADY
-   ========================================================================== */
-const STR = {
+/* ── Překlady ───────────────────────────────────────────── */
+const I18N = {
   cs: {
-    err_nokey: "Chybí TMDB API klíč. Přidej ho v Nastavení (je zdarma).",
-    err_net: "Nepodařilo se spojit s TMDB. Zkontroluj připojení k internetu.",
-    err_badkey: "TMDB odmítl API klíč. Zkontroluj ho v Nastavení.",
-    err_notfound: "Titul nebyl nalezen.",
-    err_http: "TMDB vrátilo chybu {code}.",
-    untitled: "Bez názvu",
-    badge_tv: "SERIÁL",
-    badge_watching: "▶ Rozkoukáno",
-    no_image: "bez obrázku",
-    nav_search: "🔎   Vyhledávání",
-    nav_list: "🔖   Můj seznam",
-    nav_settings: "⚙   Nastavení",
+    nav_search: "Vyhledávání", nav_list: "Můj seznam", nav_watch: "Sledování", nav_settings: "Nastavení",
     credit_side: "Data a plakáty: TMDB",
-    detail_empty: "Vyber film nebo seriál\nvlevo a tady se zobrazí jeho detail.",
-    detail_save: "＋  Uložit na později",
-    detail_saved: "✓  Uloženo",
-    detail_remove: "✓  Odebrat (dokoukáno)",
-    btn_watch: "▶  Zhlédnout",
-    btn_continue: "▶  Pokračovat",
-    no_overview: "Popis není k dispozici.",
-    loading: "načítám…",
-    imdb_label: "IMDb: {id}",
+    search_ph: "Hledat film nebo seriál… (prázdné = populární tituly)",
+    type_all: "Filmy i seriály", type_movies: "Filmy", type_tv: "Seriály",
+    genres_btn: "Žánry ▾", genres_btn_n: "Žánry ({n}) ▾",
+    genre_hint: "U seriálů nejsou všechny žánry – seriály s nepodporovaným žánrem se přeskočí.",
+    reset_filters: "Zrušit filtry", rating_any: "Libovolné hodnocení", load_more: "Načíst další výsledky",
+    searching: "Hledám…",
+    no_results: "Nic jsme nenašli. Zkus upravit hledání nebo filtry.",
+    no_genre_combo: "Vybraná kombinace žánrů pro tento typ titulů neexistuje.",
+    results_for: "Výsledky pro „{q}“", popular: "Populární tituly", by_filters: "Podle filtrů",
+    shown: "zobrazeno {n}",
+    detail_empty: "Vyber film nebo seriál vlevo a tady se zobrazí jeho detail.",
+    detail_save: "＋  Uložit na později", detail_saved: "✓  Uloženo", detail_remove: "✓  Odebrat (dokoukáno)",
+    btn_watch: "▶  Zhlédnout", btn_continue: "▶  Pokračovat", picker_play: "▶  Přehrát · S{s} E{e}",
+    picker_season: "Série", picker_episode: "Díl",
+    picker_note_new: "Vyber sérii a díl.",
+    picker_note_resume: "Pokračuješ tam, kde jsi naposledy skončil. Můžeš zvolit jiný díl.",
+    picker_note_unknown: "Seznam dílů se nepodařilo načíst, zobrazen obecný rozsah.",
+    no_overview: "Popis není k dispozici.", loading: "načítám…", imdb_label: "IMDb: {id}",
     per_ep_min: "~{n} min / díl",
     season_1: "{n} série", season_2: "{n} série", season_5: "{n} sérií",
     episode_1: "{n} díl", episode_2: "{n} díly", episode_5: "{n} dílů",
     vote_1: "{n} hlas", vote_2: "{n} hlasy", vote_5: "{n} hlasů",
-    picker_note_new: "Vyber sérii a díl.",
-    picker_note_resume: "Pokračuješ tam, kde jsi naposledy skončil. Můžeš zvolit jiný díl.",
-    picker_note_unknown: "Seznam dílů se nepodařilo načíst, zobrazen obecný rozsah.",
-    picker_season: "Série",
-    picker_episode: "Díl",
-    picker_play: "▶  Přehrát · S{s} E{e}",
-    search_ph: "Hledat film nebo seriál…  (prázdné = populární tituly)",
-    type_all: "Filmy i seriály",
-    type_movies: "Filmy",
-    type_tv: "Seriály",
-    genres_btn: "Žánry  ▾",
-    genres_btn_n: "Žánry ({n})  ▾",
-    reset_filters: "Zrušit filtry",
-    rating_any: "Libovolné hodnocení",
-    notice_open_settings: "Otevřít nastavení",
-    err_title: "<b>Něco se nepovedlo.</b><br>{msg}",
-    err_nokey_html: "<b>Pro vyhledávání je potřeba TMDB API klíč.</b><br>Je zdarma – zaregistruj se na themoviedb.org, v Nastavení účtu → API si vygeneruj klíč a vlož ho v nastavení Kinotéky.",
-    searching: "Hledám…",
-    no_results: "Nic jsme nenašli. Zkus upravit hledání nebo filtry.",
-    no_genre_combo: "Vybraná kombinace žánrů pro tento typ titulů neexistuje.",
-    results_for: "Výsledky pro „{q}“",
-    popular: "Populární tituly",
-    by_filters: "Podle filtrů",
-    shown: "zobrazeno {n}",
-    load_more: "Načíst další výsledky",
-    genre_hint: "U seriálů nejsou všechny žánry – seriály\ns nepodporovaným žánrem se přeskočí.",
-    lib_title: "Můj seznam",
-    lib_title_n: "Můj seznam  ·  {n}",
-    lib_all: "Vše",
-    lib_want: "Chci vidět",
-    lib_watching: "Rozkoukané",
-    lib_filter_ph: "Filtrovat podle názvu…",
+    badge_tv: "SERIÁL", badge_watching: "▶ Rozkoukáno", no_image: "bez obrázku", untitled: "Bez názvu",
+    lib_title: "Můj seznam", lib_title_n: "Můj seznam · {n}", lib_all: "Vše", lib_want: "Chci vidět",
+    lib_watching: "Rozkoukané", lib_filter_ph: "Filtrovat podle názvu…",
     lib_empty: "Zatím tu nic není.\nUlož si tituly ve Vyhledávání nebo něco začni sledovat.",
     lib_no_match: "Žádný titul neodpovídá filtru.",
-    settings_title: "Nastavení",
-    lbl_api_key: "TMDB API klíč",
-    api_key_ph: "TMDB API klíč (v3) nebo Read Access Token",
-    show_key: "zobrazit",
-    lbl_lang: "Jazyk aplikace",
-    lang_cs: "Čeština",
-    lang_en: "Angličtina",
-    lbl_watching: "Sledování",
+    watch_title: "Sledování",
+    watch_home: "Pokračuj v rozkoukaném nebo otevři titul z vyhledávání či seznamu.",
+    continue_title: "Rozkoukáno", continue_empty: "Zatím nic rozkoukaného.",
+    open_new_tab: "Otevřít v nové záložce", player_loading: "Načítám přehrávač…",
+    prev_ep: "← Předchozí díl", next_ep: "Další díl →",
+    player_note: "Přehrávač je externí embed. Když se nezobrazí, zkus „Otevřít v nové záložce“.",
+    settings_title: "Nastavení", lbl_lang: "Jazyk aplikace", lang_cs: "Čeština", lang_en: "Angličtina",
     resume_opt: "Pokračovat tam, kde jsem skončil",
     resume_tip: "Výběr dílu u seriálů se nabídne od naposledy otevřeného dílu.",
-    btn_export: "Exportovat data (JSON)",
-    btn_import: "Importovat data",
-    import_err_title: "Import se nezdařil",
-    import_err: "Soubor se nepodařilo načíst. Zkontroluj, že jde o export Kinotéky.",
-    storage_path: "localStorage tohoto prohlížeče",
-    data_where: "Data: {path}",
+    btn_save: "Uložit", btn_clear: "Smazat všechna data",
+    data_note: "Seznam, rozkoukané tituly a nastavení jsou uložené v úložišti tohoto prohlížeče.",
     credit_text: "Metadata a plakáty poskytuje TMDB. Tato aplikace není TMDB ani IMDb schválená ani certifikovaná.",
-    settings_save: "Uložit",
-    cancel: "Zrušit",
-    url_missing_title: "Adresa není nastavená",
-    url_missing: "Vyplň EMBED_MOVIE nebo EMBED_TV nahoře v souboru app.js.",
-    url_invalid_title: "Neplatná adresa",
-    url_invalid: "Adresa embedu musí začínat https:// nebo http://.",
-    ok: "OK",
+    saved_toast: "Uloženo na později.", removed_toast: "Odebráno.", settings_saved: "Nastavení uloženo.",
+    clear_confirm: "Opravdu smazat všechna data v tomto prohlížeči?",
+    err_nokey: "Chybí TMDB API klíč (soubor config.js).",
+    err_badkey: "TMDB odmítl API klíč. Zkontroluj TMDB_API_KEY v config.js.",
+    err_net: "Nepodařilo se spojit s TMDB. Zkontroluj připojení.",
+    err_notfound: "Titul nebyl nalezen.",
+    err_http: "TMDB vrátilo chybu {code}.",
+    err_noimdb: "U tohoto titulu chybí IMDb ID, přehrávač ho nemůže najít.",
+    err_bad: "Neplatný požadavek.",
+    err_server: "Nastala chyba.",
   },
   en: {
-    err_nokey: "Missing TMDB API key. Add it in Settings (it's free).",
-    err_net: "Could not connect to TMDB. Check your internet connection.",
-    err_badkey: "TMDB rejected the API key. Check it in Settings.",
-    err_notfound: "Title not found.",
-    err_http: "TMDB returned error {code}.",
-    untitled: "Untitled",
-    badge_tv: "SERIES",
-    badge_watching: "▶ In progress",
-    no_image: "no image",
-    nav_search: "🔎   Search",
-    nav_list: "🔖   My list",
-    nav_settings: "⚙   Settings",
+    nav_search: "Search", nav_list: "My list", nav_watch: "Watch", nav_settings: "Settings",
     credit_side: "Data and posters: TMDB",
-    detail_empty: "Pick a movie or series\non the left to see its details here.",
-    detail_save: "＋  Save for later",
-    detail_saved: "✓  Saved",
-    detail_remove: "✓  Remove (finished)",
-    btn_watch: "▶  Watch",
-    btn_continue: "▶  Continue",
-    no_overview: "No description available.",
-    loading: "loading…",
-    imdb_label: "IMDb: {id}",
-    per_ep_min: "~{n} min / episode",
-    season_1: "{n} season", season_5: "{n} seasons",
-    episode_1: "{n} episode", episode_5: "{n} episodes",
-    vote_1: "{n} vote", vote_5: "{n} votes",
-    picker_note_new: "Pick a season and episode.",
-    picker_note_resume: "You're continuing where you left off. You can pick another episode.",
-    picker_note_unknown: "Couldn't load the episode list, showing a generic range.",
-    picker_season: "Season",
-    picker_episode: "Episode",
-    picker_play: "▶  Play · S{s} E{e}",
-    search_ph: "Search for a movie or series…  (empty = popular titles)",
-    type_all: "Movies & series",
-    type_movies: "Movies",
-    type_tv: "Series",
-    genres_btn: "Genres  ▾",
-    genres_btn_n: "Genres ({n})  ▾",
-    reset_filters: "Clear filters",
-    rating_any: "Any rating",
-    notice_open_settings: "Open settings",
-    err_title: "<b>Something went wrong.</b><br>{msg}",
-    err_nokey_html: "<b>A TMDB API key is required for search.</b><br>It's free – sign up at themoviedb.org, generate a key under Account Settings → API and paste it into Kinotéka's settings.",
+    search_ph: "Search for a movie or series… (empty = popular titles)",
+    type_all: "Movies & series", type_movies: "Movies", type_tv: "Series",
+    genres_btn: "Genres ▾", genres_btn_n: "Genres ({n}) ▾",
+    genre_hint: "Not all genres exist for series – series with an unsupported genre are skipped.",
+    reset_filters: "Clear filters", rating_any: "Any rating", load_more: "Load more results",
     searching: "Searching…",
     no_results: "Nothing found. Try changing the search or filters.",
     no_genre_combo: "The selected genre combination doesn't exist for this type of title.",
-    results_for: "Results for “{q}”",
-    popular: "Popular titles",
-    by_filters: "By filters",
+    results_for: "Results for “{q}”", popular: "Popular titles", by_filters: "By filters",
     shown: "showing {n}",
-    load_more: "Load more results",
-    genre_hint: "Not all genres exist for series –\nseries with an unsupported genre are skipped.",
-    lib_title: "My list",
-    lib_title_n: "My list  ·  {n}",
-    lib_all: "All",
-    lib_want: "Want to watch",
-    lib_watching: "In progress",
-    lib_filter_ph: "Filter by title…",
+    detail_empty: "Pick a movie or series on the left to see its details here.",
+    detail_save: "＋  Save for later", detail_saved: "✓  Saved", detail_remove: "✓  Remove (finished)",
+    btn_watch: "▶  Watch", btn_continue: "▶  Continue", picker_play: "▶  Play · S{s} E{e}",
+    picker_season: "Season", picker_episode: "Episode",
+    picker_note_new: "Pick a season and episode.",
+    picker_note_resume: "You're continuing where you left off. You can pick another episode.",
+    picker_note_unknown: "Couldn't load the episode list, showing a generic range.",
+    no_overview: "No description available.", loading: "loading…", imdb_label: "IMDb: {id}",
+    per_ep_min: "~{n} min / episode",
+    season_1: "{n} season", season_2: "{n} seasons", season_5: "{n} seasons",
+    episode_1: "{n} episode", episode_2: "{n} episodes", episode_5: "{n} episodes",
+    vote_1: "{n} vote", vote_2: "{n} votes", vote_5: "{n} votes",
+    badge_tv: "SERIES", badge_watching: "▶ In progress", no_image: "no image", untitled: "Untitled",
+    lib_title: "My list", lib_title_n: "My list · {n}", lib_all: "All", lib_want: "Want to watch",
+    lib_watching: "In progress", lib_filter_ph: "Filter by title…",
     lib_empty: "Nothing here yet.\nSave titles from Search or start watching something.",
     lib_no_match: "No title matches the filter.",
-    settings_title: "Settings",
-    lbl_api_key: "TMDB API key",
-    api_key_ph: "TMDB API key (v3) or Read Access Token",
-    show_key: "show",
-    lbl_lang: "App language",
-    lang_cs: "Čeština",
-    lang_en: "English",
-    lbl_watching: "Watching",
+    watch_title: "Watching",
+    watch_home: "Continue something you started, or open a title from Search or your list.",
+    continue_title: "In progress", continue_empty: "Nothing in progress yet.",
+    open_new_tab: "Open in new tab", player_loading: "Loading player…",
+    prev_ep: "← Previous episode", next_ep: "Next episode →",
+    player_note: "The player is a third-party embed. If it doesn't show, try “Open in new tab”.",
+    settings_title: "Settings", lbl_lang: "App language", lang_cs: "Čeština", lang_en: "English",
     resume_opt: "Continue where I left off",
     resume_tip: "The episode picker for series starts at the last opened episode.",
-    btn_export: "Export data (JSON)",
-    btn_import: "Import data",
-    import_err_title: "Import failed",
-    import_err: "The file could not be read. Make sure it is an export from Kinoteka.",
-    storage_path: "localStorage of this browser",
-    data_where: "Data: {path}",
+    btn_save: "Save", btn_clear: "Delete all data",
+    data_note: "Your list, in-progress titles and settings are stored in this browser's local storage.",
     credit_text: "Metadata and posters are provided by TMDB. This app is not endorsed or certified by TMDB or IMDb.",
-    settings_save: "Save",
-    cancel: "Cancel",
-    url_missing_title: "Address not set",
-    url_missing: "Fill in EMBED_MOVIE or EMBED_TV at the top of app.js.",
-    url_invalid_title: "Invalid address",
-    url_invalid: "The embed address must start with https:// or http://.",
-    ok: "OK",
+    saved_toast: "Saved for later.", removed_toast: "Removed.", settings_saved: "Settings saved.",
+    clear_confirm: "Really delete all data stored in this browser?",
+    err_nokey: "The TMDB API key is missing (config.js).",
+    err_badkey: "TMDB rejected the API key. Check TMDB_API_KEY in config.js.",
+    err_net: "Could not reach TMDB. Check your connection.",
+    err_notfound: "Title not found.",
+    err_http: "TMDB returned error {code}.",
+    err_noimdb: "This title has no IMDb ID, so the player can't find it.",
+    err_bad: "Invalid request.",
+    err_server: "Something went wrong.",
   },
 };
 
-let UI = "cs";
-
-function uiCode(v) { return String(v || "").toLowerCase().startsWith("en") ? "en" : "cs"; }
-function normalizeLang(v) { return uiCode(v) === "en" ? "en-US" : "cs-CZ"; }
-
-function T(key, vars = {}) {
-  let s = STR[UI][key];
-  if (s === undefined) s = STR.cs[key];
-  if (s === undefined) s = key;
-  return s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
-}
-
-function fmtNum(n) {
-  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, UI === "cs" ? " " : ",");
-}
-
-// Skloňování: name_1 / name_2 / name_5 (en: name_1 / name_5)
-function npl(name, n) {
-  let form;
-  if (UI === "en") form = n === 1 ? 1 : 5;
-  else form = n === 1 ? 1 : (n >= 2 && n <= 4 ? 2 : 5);
-  return T(`${name}_${form}`, { n: fmtNum(n) });
-}
-
-function gname(name) { return UI === "en" ? (GENRE_EN[name] || name) : name; }
-
-/* ==========================================================================
-   ÚLOŽIŠTĚ (localStorage)
-   ========================================================================== */
-const DEFAULT_SETTINGS = { tmdb_key: "", lang: "cs-CZ", auto_resume: true };
-
-function loadSettings() {
-  try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") };
-  } catch (_) {
-    return { ...DEFAULT_SETTINGS };
-  }
-}
-function saveSettings() {
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (_) { /* plná paměť */ }
-}
-
-function loadDb() {
-  try {
-    const d = JSON.parse(localStorage.getItem(DB_KEY) || "null");
-    if (d && typeof d === "object") {
-      return { watchlist: d.watchlist || {}, progress: d.progress || {} };
-    }
-  } catch (_) { /* poškozená data – začneme znovu */ }
-  return { watchlist: {}, progress: {} };
-}
-function saveDb() {
-  try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (_) { /* plná paměť */ }
-}
-
-const settings = loadSettings();
-settings.lang = normalizeLang(settings.lang);
-const db = loadDb();
-
+/* ── Pomocné funkce ─────────────────────────────────────── */
+const $ = (id) => document.getElementById(id);
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const nowSec = () => Date.now() / 1000;
+const round1 = (x) => Math.round(x * 10) / 10;
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 
-function stripItem(item) {
-  const out = {};
-  for (const [k, v] of Object.entries(item)) if (!k.startsWith("_")) out[k] = v;
-  return out;
+function toInt(v, def, lo, hi) {
+  const n = (v === null || v === undefined || typeof v === "boolean" || v === "") ? NaN : Math.trunc(Number(v));
+  return Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : def));
 }
 
-const store = {
-  wlAdd(item) {
-    const prev = db.watchlist[item.key];
-    db.watchlist[item.key] = { item: stripItem(item), added_at: prev ? prev.added_at : nowSec() };
-    saveDb();
-  },
-  wlRemove(key) { delete db.watchlist[key]; saveDb(); },
-  wlHas(key) { return Object.prototype.hasOwnProperty.call(db.watchlist, key); },
-  wlKeys() { return new Set(Object.keys(db.watchlist)); },
-  wlAll() {
-    return Object.values(db.watchlist)
-      .sort((a, b) => b.added_at - a.added_at)
-      .map(r => r.item);
-  },
-  saveProgress(item, season, episode, position, duration, finished) {
-    db.progress[item.key] = {
-      item: stripItem(item), season, episode, position, duration,
-      finished: finished ? 1 : 0, updated_at: nowSec(),
-    };
-    saveDb();
-  },
-  getProgress(key) { return db.progress[key] || null; },
-  removeProgress(key) { delete db.progress[key]; saveDb(); },
-  recent(limit) {
-    return Object.entries(db.progress)
-      .map(([key, r]) => ({ ...r, key }))
-      .sort((a, b) => b.updated_at - a.updated_at)
-      .slice(0, limit);
-  },
-};
+function toFloat(v, def, lo, hi) {
+  const n = (v === null || v === undefined || typeof v === "boolean" || v === "") ? NaN : Number(v);
+  return Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : def));
+}
 
-/* ==========================================================================
-   POMOCNÉ FUNKCE
-   ========================================================================== */
-function el(tag, props = {}, ...children) {
+function txt(v, limit) {
+  return typeof v === "string" ? v.trim().slice(0, limit) : "";
+}
+
+function year(v) {
+  const s = String(v || "").slice(0, 4);
+  return /^\d+$/.test(s) ? s : "";
+}
+
+const imdbId = (v) => (typeof v === "string" && IMDB_RE.test(v) ? v : "");
+const posterPath = (p) => (typeof p === "string" && POSTER_RE.test(p) ? p : null);
+
+function el(tag, attrs, ...kids) {
   const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === "class") node.className = v;
-    else if (k === "text") node.textContent = v;
-    else if (k === "value") node.value = v;
-    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
-    else if (typeof v === "boolean") node[k] = v;
-    else node.setAttribute(k, v);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === "text") node.textContent = String(v);
+      else if (k === "class") node.className = v;
+      else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v === true ? "" : String(v));
+    }
   }
-  for (const c of children.flat()) {
-    if (c === null || c === undefined || c === false) continue;
-    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const kid of kids.flat()) {
+    if (kid === undefined || kid === null || kid === false) continue;
+    node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   }
   return node;
 }
 
-function setVis(node, text) {
-  node.textContent = text || "";
-  node.hidden = !text;
+let LANG = "cs";
+
+function t(key, vars) {
+  let s = (I18N[LANG] && I18N[LANG][key]) ?? I18N.cs[key] ?? key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
+  return s;
 }
 
-function fillSelect(sel, opts) {
-  const idx = Math.max(0, sel.selectedIndex);
-  sel.replaceChildren(...opts.map((o, i) =>
-    el("option", { value: o.value ?? String(i), text: o.label })));
-  sel.selectedIndex = idx;
+function uiLang(value) {
+  return String(value || "").toLowerCase().startsWith("en") ? "en" : "cs";
 }
 
-const imgUrl = (path, size) => (path ? TMDB_IMG + size + path : "");
-const round1 = x => Math.round(x * 10) / 10;
+function fmtNum(n) {
+  const s = String(Math.round(n));
+  return s.replace(/\B(?=(\d{3})+(?!\d))/g, LANG === "cs" ? " " : ",");
+}
+
+function plural(name, n) {
+  let form;
+  if (LANG === "en") form = n === 1 ? 1 : 5;
+  else form = n === 1 ? 1 : (n >= 2 && n <= 4 ? 2 : 5);
+  return t(`${name}_${form}`, { n: fmtNum(n) });
+}
 
 function fmtRuntime(min) {
   if (!min) return "";
@@ -361,66 +237,64 @@ function fmtRuntime(min) {
   return h ? `${h} h ${m} min` : `${m} min`;
 }
 
-function episodeCounts(item) {
-  const out = {};
-  for (const s of item.season_list || []) if (s.episodes) out[s.n] = s.episodes;
-  return out;
+const gname = (name) => (LANG === "en" ? GENRE_EN[name] || name : name);
+const posterUrl = (path, size) => (path ? TMDB_IMG + size + path : "");
+const lang = () => S.settings.lang;
+
+function toast(msg) {
+  const n = $("toast");
+  n.textContent = msg;
+  n.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => n.classList.remove("show"), 2800);
 }
 
-function buildEmbedUrl(item, season, episode) {
-  const tmpl = ((item.media_type === "tv" ? EMBED_TV : EMBED_MOVIE) || "").trim();
-  return tmpl
-    .replaceAll("{imdb_id}", item.imdb_id || "")
-    .replaceAll("{tmdb_id}", String(item.tmdb_id || ""))
-    .replaceAll("{type}", item.media_type)
-    .replaceAll("{season}", String(season))
-    .replaceAll("{episode}", String(episode));
-}
-
-function showMessage(title, text) {
-  ui.msgTitle.textContent = title;
-  ui.msgText.textContent = text;
-  ui.msgDlg.showModal();
-}
-
-/* ==========================================================================
-   TMDB KLIENT
-   ========================================================================== */
-class TmdbError extends Error {
-  constructor(message, code = "other") {
-    super(message);
+/* ── Chyby ──────────────────────────────────────────────── */
+class AppError extends Error {
+  constructor(code, status = 400, extra = {}) {
+    super(code);
     this.code = code;
+    this.status = status;
+    this.extra = extra;
   }
 }
 
-function supported(mediaType, genres) {
-  return genres.every(g => GENRE_IDS[g][mediaType] != null);
+function errText(e) {
+  const code = (e && e.code) || "server";
+  if (code === "http") return t("err_http", { code: (e.extra && e.extra.http_status) || "?" });
+  const map = {
+    nokey: "err_nokey", badkey: "err_badkey", net: "err_net", notfound: "err_notfound",
+    noimdb: "err_noimdb", bad_request: "err_bad",
+  };
+  return t(map[code] || "err_server");
 }
 
-async function tmdbGet(path, params = {}) {
-  const key = (settings.tmdb_key || DEFAULT_TMDB_KEY || "").trim();
-  if (!key) throw new TmdbError(T("err_nokey"), "nokey");
-
-  const headers = {};
-  const q = { language: settings.lang, ...params };
-  if (key.startsWith("eyJ") || key.length > 40) headers.Authorization = `Bearer ${key}`;
-  else q.api_key = key;
-
-  const qs = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) {
-    if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
+/* ── Čištění dat (zrcadlí původní app.py) ───────────────── */
+function cleanItem(raw) {
+  if (!isObj(raw)) return null;
+  const mt = raw.media_type, tid = raw.tmdb_id;
+  if ((mt !== "movie" && mt !== "tv") || typeof tid !== "number" || !Number.isInteger(tid) ||
+      tid <= 0 || tid >= 1e10) return null;
+  const seasons = [];
+  if (Array.isArray(raw.season_list)) {
+    for (const s of raw.season_list) {
+      if (!isObj(s)) continue;
+      const n = toInt(s.n, 0, 0, 999);
+      if (n > 0) seasons.push({ n, episodes: toInt(s.episodes, 0, 0, 10000) });
+    }
   }
-
-  let r;
-  try {
-    r = await fetch(`${TMDB_BASE}${path}?${qs}`, { headers });
-  } catch (_) {
-    throw new TmdbError(T("err_net"), "net");
-  }
-  if (r.status === 401) throw new TmdbError(T("err_badkey"), "badkey");
-  if (r.status === 404) throw new TmdbError(T("err_notfound"), "notfound");
-  if (!r.ok) throw new TmdbError(T("err_http", { code: r.status }), "other");
-  return r.json();
+  return {
+    key: `${mt}:${tid}`,
+    media_type: mt,
+    tmdb_id: tid,
+    title: txt(raw.title, 200),
+    original_title: txt(raw.original_title, 200),
+    year: year(raw.year),
+    poster_path: posterPath(raw.poster_path),
+    rating: round1(toFloat(raw.rating, 0, 0, 10)),
+    imdb_id: imdbId(raw.imdb_id),
+    season_list: seasons.slice(0, 100),
+  };
 }
 
 function normalize(raw, mt) {
@@ -429,13 +303,14 @@ function normalize(raw, mt) {
     key: `${mt}:${raw.id}`,
     media_type: mt,
     tmdb_id: raw.id,
-    title: raw.title || raw.name || T("untitled"),
-    original_title: raw.original_title || raw.original_name || "",
-    year: date.slice(0, 4),
-    poster_path: raw.poster_path || null,
-    overview: raw.overview || "",
-    rating: round1(raw.vote_average || 0),
-    votes: raw.vote_count || 0,
+    title: txt(raw.title || raw.name, 200),
+    original_title: txt(raw.original_title || raw.original_name, 200),
+    year: year(date),
+    poster_path: posterPath(raw.poster_path),
+    overview: txt(raw.overview, 3000),
+    tagline: txt(raw.tagline, 300),
+    rating: round1(toFloat(raw.vote_average, 0, 0, 10)),
+    votes: toInt(raw.vote_count, 0, 0, 1e9),
     genres: [],
     imdb_id: "",
     runtime: 0,
@@ -446,899 +321,1003 @@ function normalize(raw, mt) {
   };
 }
 
-async function queryTmdb(mt, st, page) {
-  const ids = [...new Set(st.genres.map(g => GENRE_IDS[g][mt]))].sort((a, b) => a - b);
-  if (st.query) {
-    return tmdbGet(`/search/${mt}`, { query: st.query, page, include_adult: "false" });
-  }
-  const params = { page, sort_by: "popularity.desc", include_adult: "false" };
-  if (ids.length) params.with_genres = ids.join(",");
-  if (st.min > 0) {
-    params["vote_average.gte"] = st.min;
-    params["vote_count.gte"] = 150;
-  } else {
-    params["vote_count.gte"] = 20;
-  }
-  return tmdbGet(`/discover/${mt}`, params);
+/* ── TMDB klient s cache v paměti ───────────────────────── */
+const tmdbCache = new Map();
+
+function cacheGet(k) {
+  const hit = tmdbCache.get(k);
+  if (hit && hit.exp > Date.now()) return hit.v;
+  tmdbCache.delete(k);
+  return undefined;
 }
 
-// Načte další dávku výsledků. Stav `st` se mění (číslo stránky, konec seznamu).
-async function searchBatch(st) {
-  const types = st.types.filter(t => supported(t, st.genres));
+function cachePut(k, v) {
+  if (tmdbCache.size >= CACHE_MAX) tmdbCache.clear();
+  tmdbCache.set(k, { exp: Date.now() + CACHE_TTL_MS, v });
+}
+
+async function tmdbGet(path, lang, params = {}) {
+  if (!TMDB_API_KEY) throw new AppError("nokey", 503);
+  const all = { ...params, language: lang };
+  const cacheKey = path + "?" + new URLSearchParams(
+    Object.keys(all).sort().map((k) => [k, String(all[k])])).toString();
+  const hit = cacheGet(cacheKey);
+  if (hit !== undefined) return hit;
+
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(all)) qs.set(k, String(v));
+  const headers = { Accept: "application/json" };
+  if (TMDB_API_KEY.startsWith("eyJ") || TMDB_API_KEY.length > 40) {
+    headers.Authorization = `Bearer ${TMDB_API_KEY}`;     // Read Access Token
+  } else {
+    qs.set("api_key", TMDB_API_KEY);                      // klasický v3 klíč
+  }
+
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TMDB_TIMEOUT_MS);
+  let r;
+  try {
+    r = await fetch(`${TMDB_BASE}${path}?${qs.toString()}`, {
+      headers, signal: ctl.signal, cache: "no-store",
+    });
+  } catch {
+    throw new AppError("net", 502);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (r.status === 401) throw new AppError("badkey", 502);
+  if (r.status === 404) throw new AppError("notfound", 404);
+  if (!r.ok) throw new AppError("http", 502, { http_status: r.status });
+  let data;
+  try {
+    data = await r.json();
+  } catch {
+    throw new AppError("http", 502, { http_status: r.status });
+  }
+  cachePut(cacheKey, data);
+  return data;
+}
+
+/* ── Vyhledávání a detail (port původních funkcí z app.py) ── */
+function supported(mt, genres) {
+  return genres.every((g) => GENRE_IDS[g][mt] != null);
+}
+
+async function searchOnce(q, types, genres, minRating, page, language) {
+  types = types.filter((mt) => supported(mt, genres));
+  if (!types.length) return { items: [], more: false, unsupported: true };
+  const pool = [];
+  let more = false;
+  for (const mt of types) {
+    let data;
+    if (q) {
+      data = await tmdbGet(`/search/${mt}`, language, { query: q, page, include_adult: "false" });
+    } else {
+      const params = { page, sort_by: "popularity.desc", include_adult: "false" };
+      const ids = [...new Set(genres.map((g) => GENRE_IDS[g][mt]))].sort((a, b) => a - b);
+      if (ids.length) params.with_genres = ids.join(",");
+      if (minRating > 0) {
+        params["vote_average.gte"] = minRating;
+        params["vote_count.gte"] = 150;
+      } else {
+        params["vote_count.gte"] = 20;
+      }
+      data = await tmdbGet(`/discover/${mt}`, language, params);
+    }
+    const total = toInt(data.total_pages, 1, 1, 500);
+    more = more || page < total;
+    const need = genres.map((g) => GENRE_IDS[g][mt]);
+    for (const raw of Array.isArray(data.results) ? data.results : []) {
+      if (!isObj(raw) || !("id" in raw)) continue;
+      if (q) {   // u textového hledání TMDB nefiltruje – dofiltrujeme sami
+        if (minRating && toFloat(raw.vote_average, 0, 0, 10) < minRating) continue;
+        const ids = Array.isArray(raw.genre_ids) ? raw.genre_ids : [];
+        if (need.length && !need.every((x) => ids.includes(x))) continue;
+      }
+      pool.push([toFloat(raw.popularity, 0, 0, 1e9), normalize(raw, mt)]);
+    }
+  }
+  pool.sort((a, b) => b[0] - a[0]);
+  return { items: pool.map((x) => x[1]), more, unsupported: false };
+}
+
+async function searchBatch(q, types, genres, minRating, page, language) {
   const out = [];
-  if (!types.length) { st.done = true; return out; }
+  let cur = page, more = false, unsupported = false;
+  for (let i = 0; i < 3; i++) {
+    const r = await searchOnce(q, types, genres, minRating, cur, language);
+    out.push(...r.items);
+    more = r.more;
+    unsupported = r.unsupported;
+    cur++;
+    if (unsupported || !more || out.length >= 8) break;
+  }
+  return {
+    items: out,
+    next_page: cur,
+    has_more: !!(more && !unsupported && cur <= 500),
+    unsupported,
+  };
+}
 
-  let tries = 0;
-  while (tries < 4 && out.length < 12 && !st.done) {
-    const page = st.page;
-    const batch = [];
-    let more = false;
+async function titleDetails(mt, tid, language) {
+  const d = mt === "movie"
+    ? await tmdbGet(`/movie/${tid}`, language)
+    : await tmdbGet(`/tv/${tid}`, language, { append_to_response: "external_ids" });
+  const item = normalize(d, mt);
+  item.genres = (Array.isArray(d.genres) ? d.genres : [])
+    .filter((g) => isObj(g) && g.name).map((g) => g.name);
+  item.overview = txt(d.overview, 3000);
+  item.tagline = txt(d.tagline, 300);
+  if (!item.overview && language !== "en-US") {
+    try {
+      item.overview = txt((await tmdbGet(`/${mt}/${tid}`, "en-US")).overview, 3000);
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+    }
+  }
+  item.rating = round1(toFloat(d.vote_average || item.rating, 0, 0, 10));
+  item.votes = toInt(d.vote_count || item.votes, 0, 0, 1e9);
+  if (mt === "movie") {
+    item.imdb_id = imdbId(d.imdb_id);
+    item.runtime = toInt(d.runtime, 0, 0, 100000);
+  } else {
+    item.imdb_id = imdbId(d.external_ids && d.external_ids.imdb_id);
+    const rt = Array.isArray(d.episode_run_time) ? d.episode_run_time : [];
+    item.runtime = rt.length ? toInt(rt[0], 0, 0, 100000) : 0;
+    item.seasons = toInt(d.number_of_seasons, 0, 0, 1000);
+    item.episodes = toInt(d.number_of_episodes, 0, 0, 100000);
+    item.season_list = [];
+    for (const s of Array.isArray(d.seasons) ? d.seasons : []) {
+      const n = toInt(isObj(s) ? s.season_number : null, 0, 0, 1000);
+      if (n > 0) item.season_list.push({ n, episodes: toInt(s.episode_count, 0, 0, 10000) });
+    }
+  }
+  item.detailed = true;
+  return item;
+}
 
-    for (const t of types) {
-      const maxp = st.maxpages[t] ?? 1e6;
-      if (page > maxp) continue;
-      const data = await queryTmdb(t, st, page);
-      st.maxpages[t] = Math.min(Number(data.total_pages || 1), 500);
-      more = more || page < st.maxpages[t];
+function buildEmbedUrl(item, season, episode) {
+  const tmpl = item.media_type === "tv" ? EMBED_TV : EMBED_MOVIE;
+  const values = {
+    imdb_id: item.imdb_id || "",
+    tmdb_id: String(item.tmdb_id),
+    type: item.media_type,
+    season: String(season),
+    episode: String(episode),
+  };
+  let url = tmpl;
+  for (const [k, v] of Object.entries(values)) url = url.split("{" + k + "}").join(v);
+  return url;
+}
 
-      const need = new Set(st.genres.map(g => GENRE_IDS[g][t]));
-      for (const raw of data.results || []) {
-        if (st.query) { // u textového hledání API nefiltruje – dofiltrujeme sami
-          if (st.min && (raw.vote_average || 0) < st.min) continue;
-          const have = raw.genre_ids || [];
-          if (need.size && ![...need].every(id => have.includes(id))) continue;
-        }
-        batch.push([raw.popularity || 0, normalize(raw, t)]);
+/* ── Úložiště (localStorage) ────────────────────────────── */
+function loadStore(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
+function saveStore(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.warn("Uložení selhalo:", e);
+  }
+}
+
+function parseWatchlist(raw) {
+  const out = [], seen = new Set();
+  if (Array.isArray(raw)) {
+    for (const r of raw.slice(0, MAX_WATCHLIST)) {
+      const it = cleanItem(r);
+      if (it && !seen.has(it.key)) {
+        seen.add(it.key);
+        it.added_at = toFloat(r.added_at, 0, 0, 1e13);
+        out.push(it);
       }
     }
-
-    batch.sort((a, b) => b[0] - a[0]);
-    for (const [, it] of batch) out.push(it);
-    st.page++;
-    tries++;
-    if (!more) st.done = true;
   }
   return out;
 }
 
-async function fetchDetails(item) {
-  const mt = item.media_type, tid = item.tmdb_id;
-  const d = mt === "movie"
-    ? await tmdbGet(`/movie/${tid}`)
-    : await tmdbGet(`/tv/${tid}`, { append_to_response: "external_ids" });
-
-  const out = { ...item };
-  out.genres = (d.genres || []).map(g => g.name);
-  out.overview = d.overview || "";
-  if (!out.overview && settings.lang !== "en-US") {
-    try {
-      out.overview = (await tmdbGet(`/${mt}/${tid}`, { language: "en-US" })).overview || "";
-    } catch (_) { /* necháme prázdné */ }
+function parseProgress(raw) {
+  const out = [], seen = new Set();
+  if (Array.isArray(raw)) {
+    for (const r of raw.slice(0, MAX_PROGRESS)) {
+      if (!isObj(r)) continue;
+      const it = cleanItem(r.item);
+      if (!it || seen.has(it.key)) continue;
+      seen.add(it.key);
+      out.push({
+        item: it,
+        season: toInt(r.season, 0, 0, 999),
+        episode: toInt(r.episode, 0, 0, 9999),
+        position: toFloat(r.position, 0, 0, 1e7),
+        duration: toFloat(r.duration, 0, 0, 1e7),
+        finished: !!r.finished,
+        updated_at: toFloat(r.updated_at, 0, 0, 1e13),
+      });
+    }
   }
-  out.tagline = d.tagline || "";
-  out.rating = round1(d.vote_average || item.rating || 0);
-  out.votes = d.vote_count || item.votes || 0;
-
-  if (mt === "movie") {
-    out.imdb_id = d.imdb_id || "";
-    out.runtime = d.runtime || 0;
-  } else {
-    out.imdb_id = (d.external_ids || {}).imdb_id || "";
-    const rt = d.episode_run_time || [];
-    out.runtime = rt[0] || 0;
-    out.seasons = d.number_of_seasons || 0;
-    out.episodes = d.number_of_episodes || 0;
-    out.season_list = (d.seasons || [])
-      .filter(s => (s.season_number || 0) > 0)
-      .map(s => ({ n: s.season_number, episodes: s.episode_count || 0 }));
-  }
-  out.detailed = true;
   return out;
 }
 
-/* ==========================================================================
-   VÝBĚR SÉRIE A DÍLU (tlačítka v detailu)
-   ========================================================================== */
-class EpisodePicker {
-  constructor(onChange) {
-    this.onChange = onChange;
-    this.counts = {};
-    this.season = 1;
-    this.episode = 1;
-    this.seasonBtns = new Map();
-    this.epBtns = new Map();
+/* ── Stav ───────────────────────────────────────────────── */
+const S = {
+  settings: { lang: DEFAULT_LANG, auto_resume: true },
+  watchlist: [],
+  progress: [],
+};
+let META = { genres: GENRES.map(([name, m, tv]) => ({ name, movie: m != null, tv: tv != null })), ratings: RATING_VALUES };
 
-    this.note = el("div", { class: "muted small" });
-    this.seasonLbl = el("div", { class: "muted small" });
-    this.seasonGrid = el("div", { class: "chips" });
-    this.epLbl = el("div", { class: "muted small" });
-    this.epGrid = el("div", { class: "chips" });
+const SEARCH = { token: 0, busy: false, started: false, items: [], page: 1, hasMore: false, genres: new Set() };
+const WATCH = { item: null, season: 0, episode: 0, url: "", position: 0, duration: 0, lastSave: 0 };
+const detailCache = new Map();
+let searchTimer = null;
+let playing = false;
+let loadTimer = null;
 
-    this.root = el("div", { class: "picker", hidden: true },
-      this.note,
-      this.seasonLbl,
-      el("div", { class: "chips-wrap s" }, this.seasonGrid),
-      this.epLbl,
-      el("div", { class: "chips-wrap e" }, this.epGrid));
-  }
-
-  applyStrings() {
-    this.seasonLbl.textContent = T("picker_season");
-    this.epLbl.textContent = T("picker_episode");
-  }
-
-  // season / episode = null → zachovat aktuální výběr
-  configure(counts, note, season = null, episode = null) {
-    const hasCounts = counts && Object.keys(counts).length > 0;
-    this.counts = hasCounts
-      ? { ...counts }
-      : Object.fromEntries(Array.from({ length: FALLBACK_SEASONS }, (_, i) => [i + 1, FALLBACK_EPISODES]));
-
-    const seasons = Object.keys(this.counts).map(Number).sort((a, b) => a - b);
-    let s = season ?? this.season;
-    let e = episode ?? this.episode;
-    if (!(s in this.counts)) s = seasons[0];
-    if (!(e >= 1 && e <= this.counts[s])) e = 1;
-
-    this.note.textContent = note;
-    this.seasonGrid.replaceChildren();
-    this.seasonBtns.clear();
-    for (const n of seasons) {
-      const b = el("button", { type: "button", class: "chip", text: String(n),
-        onclick: () => this.buildEpisodes(n, 1) });
-      this.seasonBtns.set(n, b);
-      this.seasonGrid.append(b);
-    }
-    this.buildEpisodes(s, e);
-  }
-
-  buildEpisodes(season, episode) {
-    this.season = season;
-    this.episode = episode;
-    this.epGrid.replaceChildren();
-    this.epBtns.clear();
-    const n = this.counts[season] || 0;
-    for (let e = 1; e <= n; e++) {
-      const b = el("button", { type: "button", class: "chip", text: String(e),
-        onclick: () => this.pickEpisode(e) });
-      this.epBtns.set(e, b);
-      this.epGrid.append(b);
-    }
-    this.highlight();
-    this.onChange();
-  }
-
-  highlight() {
-    for (const [n, b] of this.seasonBtns) b.classList.toggle("on", n === this.season);
-    for (const [n, b] of this.epBtns) b.classList.toggle("on", n === this.episode);
-  }
-
-  pickEpisode(e) {
-    this.episode = e;
-    this.highlight();
-    this.onChange();
-  }
+function newPane(mode, host, grid) {
+  return { mode, host, grid, item: null, selKey: null, token: 0, pick: { season: 1, episode: 1 }, resume: false, failed: false };
 }
+const PANES = {
+  search: newPane("search", $("searchDetail"), $("grid")),
+  list: newPane("library", $("libDetail"), $("libGrid")),
+};
 
-/* ==========================================================================
-   DETAIL VPRAVO
-   ========================================================================== */
-class DetailPanel {
-  constructor(mode, host, handlers) {
-    this.mode = mode;          // "search" | "library"
-    this.h = handlers;         // { onSave | onRemove, onWatch }
-    this.item = null;
-    this.tok = 0;
-    this.loadFailed = false;
-
-    this.emptyEl = el("div", { class: "detail-empty" });
-    this.poster = el("div", { class: "poster" });
-    this.title = el("h2", { class: "title" });
-    this.orig = el("div", { class: "muted" });
-    this.meta = el("div", { class: "muted" });
-    this.rating = el("div");
-    this.genres = el("div", { class: "muted" });
-    this.imdb = el("div", { class: "muted" });
-    this.tagline = el("div", { class: "tagline" });
-    this.overview = el("p", { class: "overview" });
-
-    this.body = el("div", { class: "detail-body" },
-      this.poster, this.title, this.orig, this.meta, this.rating,
-      this.genres, this.imdb, this.tagline, this.overview);
-
-    this.picker = new EpisodePicker(() => this.updateWatchText());
-
-    this.bFirst = el("button", { type: "button", class: mode === "search" ? "btn" : "btn danger",
-      onclick: () => this.onFirst() });
-    this.bWatch = el("button", { type: "button", class: "btn primary",
-      onclick: () => this.onWatch() });
-
-    this.content = el("div", { class: "detail-content", hidden: true },
-      this.body,
-      this.picker.root,
-      el("div", { class: "detail-actions" }, this.bFirst, this.bWatch));
-
-    host.replaceChildren(this.emptyEl, this.content);
-    this.applyStrings();
-    this.clear();
-  }
-
-  applyStrings() {
-    this.emptyEl.textContent = T("detail_empty");
-    this.picker.applyStrings();
-    this.bFirst.textContent = this.mode === "search" ? T("detail_save") : T("detail_remove");
-    if (this.item) {
-      if (this.item.media_type === "tv") this.configurePicker(true);
-      this.render();
-    }
-  }
-
-  clear() {
-    this.item = null;
-    this.tok++;
-    this.content.hidden = true;
-    this.emptyEl.hidden = false;
-  }
-
-  show(item) {
-    this.item = { ...item };
-    const tok = ++this.tok;
-    this.loadFailed = false;
-    this.emptyEl.hidden = true;
-    this.content.hidden = false;
-    this.body.scrollTop = 0;
-    this.setPoster(item.poster_path);
-    this.configurePicker(false);
-    this.render();
-
-    if (!item.detailed && item.tmdb_id) {
-      fetchDetails(this.item)
-        .then(d => {
-          if (tok !== this.tok) return;
-          this.item = d;
-          this.configurePicker(true);
-          this.render();
-        })
-        .catch(() => {
-          if (tok !== this.tok) return;
-          this.loadFailed = true;
-          this.configurePicker(true);
-          this.render();
-        });
-    }
-  }
-
-  // Obnoví zobrazení (např. po změně uložení)
-  refresh() { if (this.item) this.render(); }
-
-  setPoster(path) {
-    this.poster.replaceChildren();
-    if (path) this.poster.append(el("img", { src: imgUrl(path, "w500"), alt: "" }));
-    else this.poster.append(el("span", { class: "muted", text: T("no_image") }));
-  }
-
-  configurePicker(keep) {
-    const it = this.item;
-    if (!it || it.media_type !== "tv") { this.picker.root.hidden = true; return; }
-
-    const counts = episodeCounts(it);
-    const last = settings.auto_resume ? store.getProgress(it.key) : null;
-    let note = last ? T("picker_note_resume") : T("picker_note_new");
-    if (!Object.keys(counts).length && this.loadFailed) note = T("picker_note_unknown");
-
-    let s0 = null, e0 = null;
-    if (!keep) {
-      s0 = last ? Math.max(1, Number(last.season) || 1) : 1;
-      e0 = last ? Math.max(1, Number(last.episode) || 1) : 1;
-    }
-    this.picker.configure(counts, note, s0, e0);
-    this.picker.root.hidden = false;
-  }
-
-  onFirst() {
-    if (!this.item) return;
-    if (this.mode === "search") this.h.onSave(this.item);
-    else this.h.onRemove(this.item);
-  }
-
-  onWatch() {
-    const it = this.item;
-    if (!it) return;
-    // Okno se otevře hned v rámci kliknutí (kvůli blokování popup oken); URL se doplní později.
-    const win = window.open("", "_blank");
-    if (it.media_type === "movie") this.h.onWatch(it, 0, 0, win);
-    else this.h.onWatch(it, this.picker.season, this.picker.episode, win);
-  }
-
-  updateWatchText() {
-    const it = this.item;
-    if (!it) return;
-    if (it.media_type === "tv") {
-      this.bWatch.textContent = T("picker_play", { s: this.picker.season, e: this.picker.episode });
-    } else {
-      this.bWatch.textContent = it._watching ? T("btn_continue") : T("btn_watch");
-    }
-  }
-
-  render() {
-    const it = this.item;
-    if (!it) return;
-
-    this.title.textContent = it.title;
-    setVis(this.orig, it.original_title && it.original_title !== it.title ? it.original_title : "");
-
-    const parts = [it.year || ""];
-    if (it.media_type === "movie") {
-      parts.push(fmtRuntime(it.runtime));
-    } else {
-      if (it.seasons) parts.push(npl("season", it.seasons));
-      if (it.episodes) parts.push(npl("episode", it.episodes));
-      else if (!it.detailed) parts.push(T("loading"));
-      if (it.runtime) parts.push(T("per_ep_min", { n: it.runtime }));
-    }
-    setVis(this.meta, parts.filter(Boolean).join("  ·  "));
-
-    this.rating.replaceChildren();
-    if (it.rating) {
-      const votes = it.votes ? ` (${npl("vote", it.votes)})` : "";
-      this.rating.append(
-        el("span", { style: "color: var(--star); font-weight: 600", text: `★ ${it.rating.toFixed(1)}` }),
-        el("span", { class: "muted", text: ` TMDB${votes}` }));
-    }
-    this.rating.hidden = !it.rating;
-
-    setVis(this.genres, (it.genres || []).join(", "));
-    setVis(this.imdb, it.imdb_id ? T("imdb_label", { id: it.imdb_id }) : "");
-    setVis(this.tagline, it.tagline || "");
-    this.overview.textContent = it.overview || T("no_overview");
-
-    if (this.mode === "search") {
-      const saved = store.wlHas(it.key);
-      this.bFirst.textContent = saved ? T("detail_saved") : T("detail_save");
-      this.bFirst.disabled = saved;
-    } else {
-      this.bFirst.textContent = T("detail_remove");
-    }
-    this.updateWatchText();
-  }
-}
-
-/* ==========================================================================
-   MŘÍŽKA KARET
-   ========================================================================== */
-class PosterGrid {
-  constructor(host, onSelect) {
-    this.host = host;
-    this.onSelect = onSelect;
-    this.items = [];
-    this.byKey = new Map();
-    this.selectedKey = null;
-    this.saved = new Set();
-  }
-
-  clear() {
-    this.items = [];
-    this.byKey.clear();
-    this.selectedKey = null;
-    this.host.replaceChildren();
-  }
-
-  add(items) {
-    const cards = [];
-    for (const it of items) {
-      if (this.byKey.has(it.key)) continue;
-      this.items.push(it);
-      this.byKey.set(it.key, it);
-      cards.push(this.makeCard(it));
-    }
-    this.host.append(...cards);
-  }
-
-  rerender() {
-    const sel = this.selectedKey;
-    this.host.replaceChildren(...this.items.map(it => this.makeCard(it)));
-    this.markSelected(sel);
-  }
-
-  refreshSaved(set) {
-    this.saved = set;
-    for (const card of this.host.children) {
-      card.querySelector(".pill-saved").hidden = !set.has(card.dataset.key);
-    }
-  }
-
-  makeCard(it) {
-    const pw = el("div", { class: "poster-wrap" });
-    if (it.poster_path) pw.append(el("img", { src: imgUrl(it.poster_path, "w342"), alt: "", loading: "lazy" }));
-    else pw.append(el("div", { class: "no-img muted", text: T("no_image") }));
-    if (it.media_type === "tv") pw.append(el("span", { class: "pill pill-tv", text: T("badge_tv") }));
-    if (it.rating) pw.append(el("span", { class: "pill pill-rating", text: `★ ${it.rating.toFixed(1)}` }));
-    if (it._watching) pw.append(el("span", { class: "pill pill-watch", text: T("badge_watching") }));
-    pw.append(el("span", { class: "pill pill-saved", text: "✓", hidden: !this.saved.has(it.key) }));
-
-    const card = el("div", {
-      class: "card", tabindex: "0", role: "button",
-      title: `${it.title} (${it.year || "—"})`,
-      onclick: () => this.select(it.key),
-      onkeydown: e => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this.select(it.key); }
-      },
-    }, pw,
-      el("div", { class: "card-title", text: it.title }),
-      el("div", { class: "card-year muted", text: it.year || "—" }));
-    card.dataset.key = it.key;
-    return card;
-  }
-
-  markSelected(key) {
-    this.selectedKey = key ?? null;
-    for (const c of this.host.children) c.classList.toggle("selected", c.dataset.key === key);
-  }
-
-  select(key) {
-    if (key === this.selectedKey) return;
-    this.markSelected(key);
-    this.onSelect(this.byKey.get(key) || null);
-  }
-}
-
-/* ==========================================================================
-   STAV APLIKACE
-   ========================================================================== */
-const ui = {};
-let searchGrid, libGrid, searchDetail, libDetail;
-const genreBoxes = new Map();   // název žánru → checkbox
-const genreLabels = new Map();  // název žánru → span s textem
-const lib = { items: [] };
-const search = { token: 0, state: null, busy: false, timer: 0 };
-
-function cacheUi() {
-  const ids = [
-    "navSearch", "navList", "navSettings", "creditSide",
-    "pageSearch", "pageList",
-    "q", "typeSel", "genreBtn", "ratingSel", "resetBtn",
-    "searchStatus", "searchNotice", "noticeText", "noticeBtn",
-    "searchGrid", "moreBtn", "searchDetail",
-    "libTitle", "libMode", "libFilter", "libGrid", "libEmpty", "libDetail",
-    "genrePopup", "settingsDlg", "setTitle", "lblKey", "setKey", "setShowKey", "lblShowKey",
-    "lblLang", "setLang", "lblWatch", "setResume", "lblResume",
-    "btnExport", "btnImport", "importFile", "dataWhere", "creditText",
-    "setCancel", "setSave", "msgDlg", "msgTitle", "msgText", "msgOk",
-  ];
-  for (const id of ids) ui[id] = document.getElementById(id);
-}
-
-/* ==========================================================================
-   PŘEHRÁVÁNÍ – otevře embed v nové záložce
-   ========================================================================== */
-async function watchItem(item, season, episode, win) {
-  if (item.media_type === "movie" && item.tmdb_id && !item.detailed) {
-    try { item = await fetchDetails(item); } catch (_) { /* použije se původní položka */ }
-  }
-  launch(item, season, episode, win);
-}
-
-function launch(item, season, episode, win) {
-  const close = () => { try { if (win) win.close(); } catch (_) { /* ignorovat */ } };
-  const url = buildEmbedUrl(item, season, episode);
-
-  if (!url) {
-    close();
-    showMessage(T("url_missing_title"), T("url_missing"));
-    return;
-  }
-  if (!/^https?:\/\//i.test(url)) {
-    close();
-    showMessage(T("url_invalid_title"), T("url_invalid"));
-    return;
-  }
-
-  store.saveProgress(item, season, episode, 0, 0, false);
-
-  if (win) {
-    win.opener = null;          // ochrana: přehrávač nemá přístup k této stránce
-    win.location.href = url;
-  } else {
-    window.open(url, "_blank", "noopener");
-  }
-}
-
-/* ==========================================================================
-   ZÁLOŽKA 1: VYHLEDÁVÁNÍ
-   ========================================================================== */
-function selectedGenres() {
-  return GENRES.map(g => g[0]).filter(n => genreBoxes.get(n)?.checked);
-}
-
-function updateGenreBtn() {
-  const n = selectedGenres().length;
-  ui.genreBtn.textContent = n ? T("genres_btn_n", { n }) : T("genres_btn");
-}
-
-function onGenresChanged() {
-  updateGenreBtn();
-  scheduleSearch();
-}
-
-function toggleGenrePopup(e) {
-  e.stopPropagation();
-  const pop = ui.genrePopup;
-  if (!pop.hidden) { pop.hidden = true; return; }
-  const r = ui.genreBtn.getBoundingClientRect();
-  pop.style.left = `${r.left}px`;
-  pop.style.top = `${r.bottom + 4}px`;
-  pop.hidden = false;
-}
-
-function scheduleSearch() {
-  clearTimeout(search.timer);
-  search.timer = setTimeout(runSearch, 450);
-}
-
-function runSearch() {
-  clearTimeout(search.timer);
-  search.token++;
-  search.busy = false;
-  const types = [["movie", "tv"], ["movie"], ["tv"]][ui.typeSel.selectedIndex] || ["movie", "tv"];
-  search.state = {
-    query: ui.q.value.trim(),
-    types,
-    genres: selectedGenres(),
-    min: Number(ui.ratingSel.value) || 0,
-    page: 1,
-    done: false,
-    maxpages: {},
+function loadState() {
+  const st = loadStore(STORE_KEYS.settings);
+  const o = isObj(st) ? st : {};
+  S.settings = {
+    lang: LANGS.includes(o.lang) ? o.lang : DEFAULT_LANG,
+    auto_resume: o.auto_resume === undefined ? true : !!o.auto_resume,
   };
-  searchGrid.clear();
-  searchDetail.clear();
-  ui.moreBtn.hidden = true;
-  ui.searchNotice.hidden = true;
-  ui.searchStatus.textContent = T("searching");
-  fetchMore(search.token);
+  S.watchlist = parseWatchlist(loadStore(STORE_KEYS.watchlist));
+  S.progress = parseProgress(loadStore(STORE_KEYS.progress));
+  LANG = uiLang(S.settings.lang);
 }
 
-async function fetchMore(tok) {
-  if (search.busy || tok !== search.token) return;
-  search.busy = true;
-  ui.moreBtn.disabled = true;
-  const st = search.state;
-  try {
-    const items = await searchBatch(st);
-    if (tok !== search.token) return;
-    search.busy = false;
-    searchGrid.add(items);
-    showSearchStatus(st);
-  } catch (exc) {
-    if (tok !== search.token) return;
-    search.busy = false;
-    ui.searchStatus.textContent = "";
-    showSearchError(exc);
-  } finally {
-    if (tok === search.token) ui.moreBtn.disabled = false;
+const persistSettings = () => saveStore(STORE_KEYS.settings, S.settings);
+const persistWatchlist = () => saveStore(STORE_KEYS.watchlist, S.watchlist);
+const persistProgress = () => saveStore(STORE_KEYS.progress, S.progress);
+
+/* ── Operace nad stavem (náhrada za endpointy /api/*) ───── */
+function addToWatchlist(raw) {
+  const item = cleanItem(raw);
+  if (!item) throw new AppError("bad_request", 400);
+  item.added_at = nowSec();
+  S.watchlist = [item, ...S.watchlist.filter((i) => i.key !== item.key)].slice(0, MAX_WATCHLIST);
+  persistWatchlist();
+}
+
+function removeFromLibrary(key) {
+  S.watchlist = S.watchlist.filter((i) => i.key !== key);
+  S.progress = S.progress.filter((r) => r.item.key !== key);
+  persistWatchlist();
+  persistProgress();
+}
+
+async function prepareWatch(body) {
+  const mt = body.media_type, tid = body.tmdb_id;
+  if ((mt !== "movie" && mt !== "tv") || typeof tid !== "number" || !Number.isInteger(tid) || tid <= 0) {
+    throw new AppError("bad_request", 400);
   }
+  const item = await titleDetails(mt, tid, lang());
+  if (!item.imdb_id) throw new AppError("noimdb", 404);
+
+  let season = 0, episode = 0;
+  if (mt === "tv") {
+    const counts = new Map(item.season_list.filter((s) => s.episodes).map((s) => [s.n, s.episodes]));
+    season = toInt(body.season, 1, 1, 999);
+    episode = toInt(body.episode, 1, 1, 9999);
+    if (counts.size) {
+      if (!counts.has(season)) season = Math.min(...counts.keys());
+      if (episode > counts.get(season)) episode = 1;
+    }
+  }
+  const url = buildEmbedUrl(item, season, episode);
+  const snap = cleanItem(item);
+  const rows = S.progress.filter((r) => r.item.key !== snap.key);
+  rows.unshift({
+    item: snap, season, episode, position: 0, duration: 0, finished: false, updated_at: nowSec(),
+  });
+  S.progress = rows.slice(0, MAX_PROGRESS);
+  persistProgress();
+  return { url, item, season, episode };
 }
 
-function showSearchStatus(st) {
-  const n = searchGrid.items.length;
-  if (!n) {
-    const skipped = st.types.filter(t => !supported(t, st.genres));
-    const combo = skipped.length && skipped.length === st.types.length;
-    ui.searchStatus.textContent = combo ? T("no_genre_combo") : T("no_results");
+function updateProgress(body) {
+  const key = String(body.key || "");
+  const idx = S.progress.findIndex((r) => r.item.key === key);
+  if (idx < 0) throw new AppError("notfound", 404);
+  const row = { ...S.progress[idx] };
+  const rest = S.progress.filter((_, i) => i !== idx);
+  if (row.item.media_type === "tv") {
+    row.season = toInt(body.season, row.season, 1, 999);
+    row.episode = toInt(body.episode, row.episode, 1, 9999);
   } else {
-    let what;
-    if (st.query) what = T("results_for", { q: st.query });
-    else if (!st.genres.length && !st.min) what = T("popular");
-    else what = T("by_filters");
-    ui.searchStatus.textContent = `${what} · ${T("shown", { n })}`;
+    row.season = 0;
+    row.episode = 0;
   }
-  ui.moreBtn.hidden = st.done;
+  row.position = toFloat(body.position, row.position, 0, 1e7);
+  row.duration = toFloat(body.duration, row.duration, 0, 1e7);
+  row.finished = !!body.finished;
+  row.updated_at = nowSec();
+  S.progress = [row, ...rest].slice(0, MAX_PROGRESS);
+  persistProgress();
 }
 
-function showSearchError(exc) {
-  const code = exc.code || "";
-  if (code === "nokey") ui.noticeText.innerHTML = T("err_nokey_html");
-  else ui.noticeText.innerHTML = T("err_title", { msg: escapeHtml(exc.message || String(exc)) });
-  ui.noticeBtn.hidden = !(code === "nokey" || code === "badkey");
-  ui.searchNotice.hidden = false;
+function updateSettings(body) {
+  const st = { ...S.settings };
+  if (LANGS.includes(body.lang)) st.lang = body.lang;
+  if ("auto_resume" in body) st.auto_resume = !!body.auto_resume;
+  S.settings = st;
+  LANG = uiLang(S.settings.lang);
+  persistSettings();
 }
 
-function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* ── Pomocné logiky seriálů ─────────────────────────────── */
+function episodeCounts(item) {
+  return new Map((item.season_list || []).filter((s) => s.episodes > 0).map((s) => [s.n, s.episodes]));
 }
 
-function resetFilters() {
-  ui.q.value = "";
-  ui.typeSel.selectedIndex = 0;
-  ui.ratingSel.selectedIndex = 0;
-  for (const cb of genreBoxes.values()) cb.checked = false;
-  updateGenreBtn();
-  runSearch();
+function fallbackCounts() {
+  const m = new Map();
+  for (let s = 1; s <= FALLBACK_SEASONS; s++) m.set(s, FALLBACK_EPISODES);
+  return m;
 }
 
-function refreshSearchSaved() {
-  searchGrid.refreshSaved(store.wlKeys());
-  searchDetail.refresh();
+function pickerCounts(item) {
+  const c = episodeCounts(item);
+  return c.size ? c : fallbackCounts();
 }
 
-/* ==========================================================================
-   ZÁLOŽKA 2: MŮJ SEZNAM
-   ========================================================================== */
-function nextEpisode(item, s, e) {
-  const counts = episodeCounts(item);
-  const keys = Object.keys(counts);
-  if (!keys.length) return [s, e + 1];
-  if (e < (counts[s] ?? 1e6)) return [s, e + 1];
-  const later = keys.map(Number).filter(n => n > s).sort((a, b) => a - b);
+function nextEpisode(counts, s, e) {
+  if (!counts.size) return [s, e + 1];
+  const max = counts.has(s) ? counts.get(s) : Infinity;
+  if (e < max) return [s, e + 1];
+  const later = [...counts.keys()].filter((n) => n > s).sort((a, b) => a - b);
   return later.length ? [later[0], 1] : null;
+}
+
+function prevEpisode(counts, s, e) {
+  if (e > 1) return [s, e - 1];
+  const earlier = [...counts.keys()].filter((n) => n < s).sort((a, b) => b - a);
+  return earlier.length ? [earlier[0], counts.get(earlier[0])] : null;
 }
 
 function isDone(row) {
   if (!row.finished) return false;
   if (row.item.media_type === "movie") return true;
-  return nextEpisode(row.item, row.season, row.episode) === null;
+  return nextEpisode(episodeCounts(row.item), row.season, row.episode) === null;
 }
 
-function reloadLibrary() {
-  const savedList = store.wlAll();
-  const savedKeys = new Set(savedList.map(i => i.key));
-  const items = [];
-  const seen = new Set();
+const progressRow = (key) => S.progress.find((r) => r.item.key === key) || null;
+const watchingKey = (key) => {
+  const r = progressRow(key);
+  return !!r && !isDone(r);
+};
+const savedKeys = () => new Set(S.watchlist.map((i) => i.key));
 
-  for (const r of store.recent(500)) {
+function metaLine(it) {
+  const parts = [it.year || ""];
+  if (it.media_type === "movie") {
+    parts.push(fmtRuntime(it.runtime));
+  } else {
+    if (it.seasons) parts.push(plural("season", it.seasons));
+    if (it.episodes) parts.push(plural("episode", it.episodes));
+    else if (!it.detailed) parts.push(t("loading"));
+    if (it.runtime) parts.push(t("per_ep_min", { n: it.runtime }));
+  }
+  return parts.filter(Boolean).join("  ·  ");
+}
+
+/* ── Karty a mřížka ─────────────────────────────────────── */
+function makeCard(it, { selected = false, watching = false, saved = false } = {}) {
+  const url = posterUrl(it.poster_path, "w342");
+  const poster = el("div", { class: "poster" },
+    url ? el("img", { src: url, alt: "", loading: "lazy", decoding: "async" })
+        : el("div", { class: "noimg", text: t("no_image") }),
+    it.media_type === "tv" ? el("span", { class: "pill tv", text: t("badge_tv") }) : null,
+    saved ? el("span", { class: "pill saved", text: "✓" }) : null,
+    watching ? el("span", { class: "pill watch", text: t("badge_watching") }) : null,
+    it.rating ? el("span", { class: "pill rate", text: `★ ${Number(it.rating).toFixed(1)}` }) : null,
+  );
+  return el("button", {
+    class: "card" + (selected ? " selected" : ""), type: "button", "data-key": it.key,
+    title: `${it.title || ""} (${it.year || "—"})`,
+  }, poster,
+    el("div", { class: "ctitle", text: it.title || t("untitled") }),
+    el("div", { class: "cyear", text: it.year || "—" }));
+}
+
+function renderGrid(host, items, selKey, onPick) {
+  const saved = savedKeys();
+  host.replaceChildren(...items.map((it) => {
+    const card = makeCard(it, {
+      selected: it.key === selKey, saved: saved.has(it.key), watching: watchingKey(it.key),
+    });
+    card.addEventListener("click", () => onPick(it));
+    return card;
+  }));
+}
+
+function markSelected(p) {
+  if (!p.grid) return;
+  p.grid.querySelectorAll(".card").forEach((c) => c.classList.toggle("selected", c.dataset.key === p.selKey));
+}
+
+function chip(label, on, onClick) {
+  return el("button", { class: on ? "chip on" : "chip", type: "button", text: label, onclick: onClick });
+}
+
+function fillPicker(seasonsEl, episodesEl, counts, season, episode, onPick) {
+  seasonsEl.replaceChildren(...[...counts.keys()].map((s) => chip(String(s), s === season, () => onPick(s, 1))));
+  const n = counts.get(season) || 0;
+  const eps = [];
+  for (let e = 1; e <= n; e++) eps.push(chip(String(e), e === episode, () => onPick(season, e)));
+  episodesEl.replaceChildren(...eps);
+}
+
+/* ── Detail (panel vpravo) ──────────────────────────────── */
+function initPick(p) {
+  const it = p.item;
+  p.resume = false;
+  p.pick = { season: 1, episode: 1 };
+  if (it.media_type !== "tv") return;
+  const row = S.settings.auto_resume ? progressRow(it.key) : null;
+  if (row) {
+    p.resume = true;
+    p.pick = { season: row.season || 1, episode: row.episode || 1 };
+  }
+}
+
+function normalizePick(p) {
+  const counts = pickerCounts(p.item);
+  let { season, episode } = p.pick;
+  if (!counts.has(season)) season = Math.min(...counts.keys());
+  if (!(episode >= 1 && episode <= counts.get(season))) episode = 1;
+  p.pick = { season, episode };
+}
+
+function buildPickerBlock(p) {
+  const it = p.item;
+  const sEl = el("div", { class: "chips" });
+  const eEl = el("div", { class: "chips" });
+  const note = p.failed && !episodeCounts(it).size
+    ? t("picker_note_unknown")
+    : t(p.resume ? "picker_note_resume" : "picker_note_new");
+  fillPicker(sEl, eEl, pickerCounts(it), p.pick.season, p.pick.episode, (s, e) => {
+    p.pick = { season: s, episode: e };
+    renderPane(p);
+  });
+  return el("div", { class: "picker" },
+    el("div", { class: "muted small", text: note }),
+    el("div", { class: "label", text: t("picker_season") }), sEl,
+    el("div", { class: "label", text: t("picker_episode") }), eEl);
+}
+
+function renderPane(p) {
+  const host = p.host;
+  const oldScroll = host.querySelector(".d-scroll");
+  const scrollTop = oldScroll ? oldScroll.scrollTop : 0;
+  host.replaceChildren();
+  const it = p.item;
+  if (!it) {
+    host.append(el("div", { class: "d-empty", text: t("detail_empty") }));
+    return;
+  }
+  const tv = it.media_type === "tv";
+  if (tv) normalizePick(p);
+  const saved = savedKeys().has(it.key);
+  const watching = watchingKey(it.key);
+  const poster = posterUrl(it.poster_path, "w342");
+
+  const head = el("div", { class: "d-head" },
+    el("div", { class: "d-poster" },
+      poster ? el("img", { src: poster, alt: "" }) : el("div", { class: "noimg", text: t("no_image") })),
+    el("div", { class: "d-info" },
+      el("h2", { class: "d-title", text: it.title || t("untitled") }),
+      it.original_title && it.original_title !== it.title
+        ? el("div", { class: "d-orig muted", text: it.original_title }) : null,
+      el("div", { class: "d-meta muted", text: metaLine(it) }),
+      it.rating ? el("div", { class: "d-rating" },
+        el("span", { class: "star", text: `★ ${Number(it.rating).toFixed(1)}` }), " ",
+        el("span", { class: "muted", text: `TMDB${it.votes ? ` (${plural("vote", it.votes)})` : ""}` })) : null,
+      it.genres && it.genres.length ? el("div", { class: "muted small", text: it.genres.map(gname).join(", ") }) : null,
+      it.imdb_id ? el("div", { class: "muted small", text: t("imdb_label", { id: it.imdb_id }) }) : null,
+      it.tagline ? el("div", { class: "d-tagline", text: it.tagline }) : null,
+    ),
+  );
+
+  const picker = tv ? buildPickerBlock(p) : null;
+
+  const first = p.mode === "library"
+    ? el("button", { class: "btn danger", type: "button", text: t("detail_remove"), onclick: () => removeItem(it) })
+    : el("button", {
+        class: "btn", type: "button", disabled: saved,
+        text: saved ? t("detail_saved") : t("detail_save"), onclick: () => saveItem(it),
+      });
+  const watchLabel = tv
+    ? t("picker_play", { s: p.pick.season, e: p.pick.episode })
+    : t(watching ? "btn_continue" : "btn_watch");
+  const watchBtn = el("button", {
+    class: "btn primary", type: "button", text: watchLabel,
+    onclick: () => (tv ? playItem(it, p.pick.season, p.pick.episode) : playItem(it, 0, 0)),
+  });
+  const actions = el("div", { class: "d-actions" }, first, watchBtn);
+
+  const overview = el("div", { class: "d-scroll" },
+    el("p", { class: "d-overview", text: it.overview || t("no_overview") }));
+
+  host.append(el("div", { class: "detail" }, head, picker, actions, overview));
+  const newScroll = host.querySelector(".d-scroll");
+  if (newScroll) newScroll.scrollTop = scrollTop;
+}
+
+function paneEmpty(p) {
+  p.item = null;
+  p.selKey = null;
+  p.failed = false;
+  p.token++;
+  renderPane(p);
+  markSelected(p);
+}
+
+function paneOpen(p, item) {
+  p.token++;
+  const tok = p.token;
+  p.selKey = item.key;
+  p.failed = false;
+  p.item = { ...(detailCache.get(item.key) || item) };
+  initPick(p);
+  renderPane(p);
+  markSelected(p);
+
+  if (!p.item.detailed && item.tmdb_id) {
+    titleDetails(item.media_type, item.tmdb_id, lang())
+      .then((d) => {
+        detailCache.set(item.key, d);
+        if (tok !== p.token) return;
+        p.item = d;
+        normalizePick(p);
+        renderPane(p);
+      })
+      .catch(() => {
+        if (tok !== p.token) return;
+        p.failed = true;
+        renderPane(p);
+      });
+  }
+}
+
+/* ── Vyhledávání ────────────────────────────────────────── */
+function updateGenreBtn() {
+  const n = SEARCH.genres.size;
+  $("genreBtn").textContent = n ? t("genres_btn_n", { n }) : t("genres_btn");
+}
+
+function buildGenres() {
+  const host = $("genreList");
+  host.replaceChildren();
+  for (const g of META.genres) {
+    const cb = el("input", { type: "checkbox", value: g.name });
+    cb.checked = SEARCH.genres.has(g.name);
+    cb.addEventListener("change", () => {
+      if (cb.checked) SEARCH.genres.add(g.name);
+      else SEARCH.genres.delete(g.name);
+      updateGenreBtn();
+      scheduleSearch();
+    });
+    host.append(el("label", { class: "gchk" }, cb, gname(g.name)));
+  }
+}
+
+function buildRating() {
+  const sel = $("rating");
+  const cur = sel.value || "0";
+  sel.replaceChildren(...META.ratings.map((v) =>
+    el("option", { value: String(v), text: v === 0 ? t("rating_any") : `★ ${v}+` })));
+  sel.value = cur;
+}
+
+function scheduleSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(searchReset, 450);
+}
+
+function searchReset() {
+  clearTimeout(searchTimer);
+  SEARCH.token++;
+  SEARCH.busy = false;
+  SEARCH.items = [];
+  SEARCH.page = 1;
+  SEARCH.hasMore = false;
+  $("more").hidden = true;
+  $("notice").hidden = true;
+  $("status").textContent = t("searching");
+  paneEmpty(PANES.search);
+  renderSearchGrid();
+  searchFetch();
+}
+
+function resetFilters() {
+  $("q").value = "";
+  $("type").value = "movie,tv";
+  $("rating").value = "0";
+  SEARCH.genres.clear();
+  document.querySelectorAll("#genreList input").forEach((c) => { c.checked = false; });
+  updateGenreBtn();
+  searchReset();
+}
+
+function statusText(unsupported, q, min) {
+  const n = SEARCH.items.length;
+  if (!n) return unsupported ? t("no_genre_combo") : t("no_results");
+  let what;
+  if (q) what = t("results_for", { q });
+  else if (!SEARCH.genres.size && !min) what = t("popular");
+  else what = t("by_filters");
+  return `${what} · ${t("shown", { n: fmtNum(n) })}`;
+}
+
+function showNotice(e) {
+  const box = $("notice");
+  box.replaceChildren(el("p", { text: errText(e) }));
+  box.hidden = false;
+}
+
+async function searchFetch() {
+  if (SEARCH.busy) return;
+  const tok = SEARCH.token;
+  SEARCH.busy = true;
+  $("more").disabled = true;
+
+  const q = $("q").value.trim().slice(0, 100);
+  const min = Number($("rating").value) || 0;
+  const typesRaw = $("type").value.split(",").filter((x) => x === "movie" || x === "tv");
+  const types = typesRaw.length ? [...new Set(typesRaw)] : ["movie", "tv"];
+  const genres = [...SEARCH.genres];
+
+  let data;
+  try {
+    data = await searchBatch(q, types, genres, min, SEARCH.page, lang());
+  } catch (e) {
+    if (tok !== SEARCH.token) return;
+    SEARCH.busy = false;
+    $("more").disabled = false;
+    $("status").textContent = "";
+    showNotice(e);
+    return;
+  }
+  if (tok !== SEARCH.token) return;
+
+  SEARCH.busy = false;
+  $("more").disabled = false;
+  const seen = new Set(SEARCH.items.map((i) => i.key));
+  for (const it of data.items) {
+    if (!seen.has(it.key)) {
+      seen.add(it.key);
+      SEARCH.items.push(it);
+    }
+  }
+  SEARCH.page = data.next_page;
+  SEARCH.hasMore = data.has_more;
+  renderSearchGrid();
+  $("more").hidden = !SEARCH.hasMore;
+  $("status").textContent = statusText(data.unsupported, q, min);
+}
+
+function renderSearchGrid() {
+  renderGrid(PANES.search.grid, SEARCH.items, PANES.search.selKey, (it) => paneOpen(PANES.search, it));
+}
+
+/* ── Můj seznam ─────────────────────────────────────────── */
+function libItems() {
+  const saved = new Map(S.watchlist.map((i) => [i.key, i]));
+  const out = [];
+  const seen = new Set();
+  for (const r of S.progress) {
     if (isDone(r)) continue;
-    items.push({ ...r.item, _watching: true, _saved: savedKeys.has(r.item.key) });
+    out.push({ ...r.item, _watching: true });
     seen.add(r.item.key);
   }
-  for (const it of savedList) {
-    if (!seen.has(it.key)) items.push({ ...it, _watching: false, _saved: true });
+  for (const [key, it] of saved) {
+    if (!seen.has(key)) out.push({ ...it, _watching: false });
   }
-  lib.items = items;
-  applyLibFilter();
+  return out;
 }
 
-function updateLibTitle(n) {
-  ui.libTitle.textContent = n ? T("lib_title_n", { n }) : T("lib_title");
-}
-
-function applyLibFilter() {
-  const needle = ui.libFilter.value.trim().toLowerCase();
-  const m = ui.libMode.selectedIndex;
-  const shown = lib.items.filter(i =>
-    (m === 0 || (m === 1 && !i._watching) || (m === 2 && i._watching)) &&
-    (!needle || i.title.toLowerCase().includes(needle) ||
+function renderLibrary() {
+  const all = libItems();
+  const mode = $("libMode").value;
+  const needle = $("libFilter").value.trim().toLowerCase();
+  const shown = all.filter((i) =>
+    (mode === "all" || (mode === "want" && !i._watching) || (mode === "watching" && i._watching)) &&
+    (!needle || (i.title || "").toLowerCase().includes(needle) ||
       (i.original_title || "").toLowerCase().includes(needle)));
 
-  libGrid.clear();
-  libDetail.clear();
-  libGrid.add(shown);
-  updateLibTitle(lib.items.length);
+  $("libTitle").textContent = all.length ? t("lib_title_n", { n: all.length }) : t("lib_title");
+  const empty = $("libEmpty");
+  if (!all.length) empty.textContent = t("lib_empty");
+  else if (!shown.length) empty.textContent = t("lib_no_match");
+  const showEmpty = !shown.length;
+  empty.hidden = !showEmpty;
+  $("libGrid").hidden = showEmpty;
 
-  if (!lib.items.length) {
-    ui.libEmpty.textContent = T("lib_empty");
-    ui.libEmpty.hidden = false;
-    ui.libGrid.hidden = true;
-  } else if (!shown.length) {
-    ui.libEmpty.textContent = T("lib_no_match");
-    ui.libEmpty.hidden = false;
-    ui.libGrid.hidden = true;
-  } else {
-    ui.libEmpty.hidden = true;
-    ui.libGrid.hidden = false;
-  }
+  renderGrid(PANES.list.grid, shown, PANES.list.selKey, (it) => paneOpen(PANES.list, it));
+  if (PANES.list.selKey && !all.some((i) => i.key === PANES.list.selKey)) paneEmpty(PANES.list);
 }
 
-function removeFromLibrary(item) {
-  store.wlRemove(item.key);
-  store.removeProgress(item.key);
-  lib.items = lib.items.filter(i => i.key !== item.key);
-  applyLibFilter();
-  refreshSearchSaved();
-}
-
-/* ==========================================================================
-   NASTAVENÍ, DATA, JAZYK
-   ========================================================================== */
-function openSettings() {
-  ui.setKey.value = settings.tmdb_key || "";
-  ui.setKey.type = "password";
-  ui.setShowKey.checked = false;
-  fillSelect(ui.setLang, [
-    { value: "cs-CZ", label: T("lang_cs") },
-    { value: "en-US", label: T("lang_en") },
-  ]);
-  ui.setLang.value = normalizeLang(settings.lang);
-  ui.setResume.checked = !!settings.auto_resume;
-  ui.dataWhere.textContent = T("data_where", { path: T("storage_path") });
-  ui.settingsDlg.showModal();
-}
-
-function saveSettingsFromDialog() {
-  const oldLang = settings.lang;
-  settings.tmdb_key = ui.setKey.value.trim();
-  settings.lang = normalizeLang(ui.setLang.value);
-  settings.auto_resume = ui.setResume.checked;
-  saveSettings();
-  ui.settingsDlg.close();
-  if (settings.lang !== oldLang) applyLanguage();
-  else runSearch();
-}
-
-function applyLanguage() {
-  UI = uiCode(settings.lang);
-  applyStrings();
-  refreshSearchSaved();
-  reloadLibrary();
-  runSearch();
-}
-
-function applyStrings() {
-  document.documentElement.lang = UI;
-  ui.navSearch.textContent = T("nav_search");
-  ui.navList.textContent = T("nav_list");
-  ui.navSettings.textContent = T("nav_settings");
-  ui.creditSide.textContent = T("credit_side");
-
-  ui.q.placeholder = T("search_ph");
-  ui.resetBtn.textContent = T("reset_filters");
-  ui.noticeBtn.textContent = T("notice_open_settings");
-  ui.moreBtn.textContent = T("load_more");
-  fillSelect(ui.typeSel, [T("type_all"), T("type_movies"), T("type_tv")].map(label => ({ label })));
-  fillSelect(ui.ratingSel, RATING_VALUES.map(v => ({
-    value: String(v), label: v === 0 ? T("rating_any") : `★ ${v}+`,
-  })));
-  updateGenreBtn();
-  for (const [name, span] of genreLabels) span.textContent = gname(name);
-  ui.genreHint.textContent = T("genre_hint");
-
-  fillSelect(ui.libMode, [T("lib_all"), T("lib_want"), T("lib_watching")].map(label => ({ label })));
-  ui.libFilter.placeholder = T("lib_filter_ph");
-  updateLibTitle(lib.items.length);
-
-  ui.setTitle.textContent = T("settings_title");
-  ui.lblKey.textContent = T("lbl_api_key");
-  ui.setKey.placeholder = T("api_key_ph");
-  ui.lblShowKey.textContent = T("show_key");
-  ui.lblLang.textContent = T("lbl_lang");
-  ui.lblWatch.textContent = T("lbl_watching");
-  ui.lblResume.textContent = T("resume_opt");
-  ui.setResume.parentElement.title = T("resume_tip");
-  ui.btnExport.textContent = T("btn_export");
-  ui.btnImport.textContent = T("btn_import");
-  ui.creditText.textContent = T("credit_text");
-  ui.setCancel.textContent = T("cancel");
-  ui.setSave.textContent = T("settings_save");
-  ui.msgOk.textContent = T("ok");
-
-  searchGrid.rerender();
-  libGrid.rerender();
-  searchDetail.applyStrings();
-  libDetail.applyStrings();
-}
-
-function exportData() {
-  const data = {
-    app: APP_NAME, version: 1, exported_at: new Date().toISOString(),
-    settings, db: { watchlist: db.watchlist, progress: db.progress },
-  };
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-  const a = el("a", { href: url, download: "kinoteka-data.json" });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function importData() {
-  const f = ui.importFile.files[0];
-  ui.importFile.value = "";
-  if (!f) return;
+function saveItem(it) {
   try {
-    const d = JSON.parse(await f.text());
-    if (!d || !d.db || typeof d.db !== "object") throw new Error("invalid");
-    db.watchlist = d.db.watchlist || {};
-    db.progress = d.db.progress || {};
-    saveDb();
-    if (d.settings && typeof d.settings === "object") {
-      Object.assign(settings, {
-        tmdb_key: d.settings.tmdb_key ?? settings.tmdb_key,
-        lang: normalizeLang(d.settings.lang ?? settings.lang),
-        auto_resume: d.settings.auto_resume ?? settings.auto_resume,
-      });
-      saveSettings();
+    addToWatchlist(it);
+    toast(t("saved_toast"));
+    renderPane(PANES.search);
+    renderSearchGrid();
+  } catch (e) {
+    toast(errText(e));
+  }
+}
+
+function removeItem(it) {
+  removeFromLibrary(it.key);
+  toast(t("removed_toast"));
+  paneEmpty(PANES.list);
+  renderLibrary();
+}
+
+/* ── Sledování ──────────────────────────────────────────── */
+async function playItem(it, season, episode) {
+  if (playing) return;
+  playing = true;
+  try {
+    const d = await prepareWatch({ media_type: it.media_type, tmdb_id: it.tmdb_id, season, episode });
+    Object.assign(WATCH, {
+      item: d.item, season: d.season, episode: d.episode, url: d.url,
+      position: 0, duration: 0, lastSave: 0,
+    });
+    go("watch");
+  } catch (e) {
+    toast(errText(e));
+  } finally {
+    playing = false;
+  }
+}
+
+function renderWatchPicker() {
+  const it = WATCH.item;
+  const counts = pickerCounts(it);
+  const { season, episode } = WATCH;
+  fillPicker($("wSeasons"), $("wEps"), counts, season, episode, (s, e) => playItem(it, s, e));
+
+  const prev = prevEpisode(counts, season, episode);
+  const next = nextEpisode(counts, season, episode);
+  const bp = $("wPrev");
+  const bn = $("wNext");
+  bp.disabled = !prev;
+  bn.disabled = !next;
+  bp.onclick = prev ? () => playItem(it, prev[0], prev[1]) : null;
+  bn.onclick = next ? () => playItem(it, next[0], next[1]) : null;
+}
+
+function renderContinue() {
+  const host = $("continueGrid");
+  const rows = S.progress.filter((r) => !isDone(r));
+  if (!rows.length) {
+    host.replaceChildren(el("div", { class: "empty", text: t("continue_empty") }));
+    return;
+  }
+  const saved = savedKeys();
+  host.replaceChildren(...rows.map((r) => {
+    const card = makeCard(r.item, { watching: true, saved: saved.has(r.item.key) });
+    card.addEventListener("click", () => playItem(r.item, r.season, r.episode));
+    return card;
+  }));
+}
+
+function renderWatch() {
+  const has = !!WATCH.item;
+  $("watchHome").hidden = has;
+  $("watchBody").hidden = !has;
+  if (!has) {
+    renderContinue();
+    return;
+  }
+  const it = WATCH.item;
+  const tv = it.media_type === "tv";
+  $("wTitle").textContent = it.title || t("untitled");
+  $("wMeta").textContent = [
+    it.year,
+    tv ? `S${WATCH.season} · E${WATCH.episode}` : fmtRuntime(it.runtime),
+  ].filter(Boolean).join("  ·  ");
+  $("wOpen").href = WATCH.url;
+  $("wNav").hidden = !tv;
+  $("wPicker").hidden = !tv;
+  if (tv) renderWatchPicker();
+
+  const player = $("player");
+  if (player.dataset.url !== WATCH.url) {
+    player.dataset.url = WATCH.url;
+    $("playerLoading").hidden = false;
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(() => { $("playerLoading").hidden = true; }, LOADING_TIMEOUT_MS);
+    player.src = WATCH.url;
+  }
+}
+
+function parsePlayerMessage(raw) {
+  let d = raw;
+  if (typeof d === "string") {
+    try { d = JSON.parse(d); } catch { return null; }
+  }
+  if (!d || typeof d !== "object") return null;
+  const objs = [d, d.data, d.payload].filter((o) => o && typeof o === "object");
+  const out = { position: undefined, duration: undefined, finished: false };
+  for (const o of objs) {
+    if (out.position === undefined) {
+      for (const k of ["currentTime", "position", "time"]) {
+        if (isNum(o[k])) { out.position = o[k]; break; }
+      }
     }
-    applyLanguage();
-  } catch (_) {
-    showMessage(T("import_err_title"), T("import_err"));
+    if (out.duration === undefined && isNum(o.duration)) out.duration = o.duration;
+    const ev = String(o.event ?? "").toLowerCase();
+    if (ev === "ended" || ev === "complete" || o.ended === true || o.finished === true) out.finished = true;
+  }
+  if (out.position === undefined && !out.finished) return null;
+  if (out.position !== undefined && out.duration && out.position / out.duration >= DONE_RATIO) {
+    out.finished = true;
+  }
+  return out;
+}
+
+function onPlayerMessage(e) {
+  const player = $("player");
+  if (!WATCH.item || !player.contentWindow || e.source !== player.contentWindow) return;
+  let origin;
+  try { origin = new URL(player.src).origin; } catch { return; }
+  if (e.origin !== origin) return;
+
+  const info = parsePlayerMessage(e.data);
+  if (!info) return;
+  if (info.position !== undefined) WATCH.position = Math.max(0, info.position);
+  if (info.duration !== undefined) WATCH.duration = Math.max(0, info.duration);
+  if (info.finished || Date.now() - WATCH.lastSave > PROGRESS_SAVE_MS) saveProgressNow(info.finished);
+}
+
+function saveProgressNow(finished) {
+  const w = WATCH;
+  if (!w.item) return;
+  w.lastSave = Date.now();
+  try {
+    updateProgress({
+      key: w.item.key, season: w.season, episode: w.episode,
+      position: w.position, duration: w.duration, finished: !!finished,
+    });
+  } catch {
+    /* záznam už neexistuje – nic neukládáme */
   }
 }
 
-/* ==========================================================================
-   NAVIGACE A START
-   ========================================================================== */
-function showPage(name) {
-  for (const b of document.querySelectorAll(".nav[data-page]")) {
-    b.classList.toggle("active", b.dataset.page === name);
-  }
-  ui.pageSearch.classList.toggle("active", name === "search");
-  ui.pageList.classList.toggle("active", name === "list");
-  if (name === "list") reloadLibrary();
-  else refreshSearchSaved();
+/* ── Nastavení ──────────────────────────────────────────── */
+function renderSettings() {
+  $("setLang").value = S.settings.lang;
+  $("setResume").checked = !!S.settings.auto_resume;
 }
 
-function buildGenrePopup() {
-  const grid = el("div", { class: "popup-grid" });
-  for (const [name] of GENRES) {
-    const cb = el("input", { type: "checkbox", onchange: onGenresChanged });
-    const span = el("span");
-    genreBoxes.set(name, cb);
-    genreLabels.set(name, span);
-    grid.append(el("label", {}, cb, span));
+function saveSettingsForm() {
+  const before = S.settings.lang;
+  updateSettings({ lang: $("setLang").value, auto_resume: $("setResume").checked });
+  if (S.settings.lang !== before) {
+    detailCache.clear();
+    SEARCH.started = false;   // výsledky se při další návštěvě načtou v novém jazyce
   }
-  ui.genreHint = el("div", { class: "muted small genre-hint" });
-  ui.genrePopup.replaceChildren(grid, ui.genreHint);
+  refreshUI();
+  toast(t("settings_saved"));
+}
+
+function clearData() {
+  if (!confirm(t("clear_confirm"))) return;
+  Object.values(STORE_KEYS).forEach((k) => {
+    try { localStorage.removeItem(k); } catch { /* ignorovat */ }
+  });
+  location.reload();
+}
+
+/* ── Překlady a směrování ───────────────────────────────── */
+function applyI18n() {
+  document.documentElement.lang = LANG === "en" ? "en" : "cs";
+  document.querySelectorAll("[data-i18n]").forEach((n) => { n.textContent = t(n.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-ph]").forEach((n) => { n.placeholder = t(n.dataset.i18nPh); });
+  updateGenreBtn();
+}
+
+/* Přepíše všechny texty v aktuálním jazyce bez přenačtení stránky. */
+function refreshUI() {
+  applyI18n();
+  buildGenres();
+  buildRating();
+  paneEmpty(PANES.search);
+  paneEmpty(PANES.list);
+  route();
+}
+
+function go(name) {
+  location.hash = name;
+  route();
+}
+
+function route() {
+  let name = (location.hash || "").replace("#", "");
+  if (!VIEWS.includes(name)) name = "search";
+  for (const v of VIEWS) $(`view-${v}`).hidden = v !== name;
+  document.querySelectorAll(".nav").forEach((a) => a.classList.toggle("active", a.dataset.view === name));
+
+  if (name === "search") {
+    if (!SEARCH.started) {
+      SEARCH.started = true;
+      searchReset();
+    } else {
+      renderSearchGrid();
+    }
+  } else if (name === "list") {
+    renderLibrary();
+  } else if (name === "watch") {
+    renderWatch();
+  } else {
+    renderSettings();
+  }
+}
+
+/* ── Inicializace ───────────────────────────────────────── */
+function bindEvents() {
+  window.addEventListener("hashchange", route);
+  window.addEventListener("message", onPlayerMessage);
+
+  $("q").addEventListener("input", scheduleSearch);
+  $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") searchReset(); });
+  $("type").addEventListener("change", scheduleSearch);
+  $("rating").addEventListener("change", scheduleSearch);
+  $("reset").addEventListener("click", resetFilters);
+  $("more").addEventListener("click", () => searchFetch());
+
+  $("genreBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("genrePanel").hidden = !$("genrePanel").hidden;
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".dropdown")) $("genrePanel").hidden = true;
+  });
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      go("search");
+      $("q").focus();
+      $("q").select();
+    }
+  });
+
+  $("libMode").addEventListener("change", renderLibrary);
+  $("libFilter").addEventListener("input", renderLibrary);
+
+  $("setSave").addEventListener("click", saveSettingsForm);
+  $("setClear").addEventListener("click", clearData);
+
+  $("player").addEventListener("load", () => {
+    clearTimeout(loadTimer);
+    $("playerLoading").hidden = true;
+  });
 }
 
 function init() {
-  cacheUi();
-
-  searchDetail = new DetailPanel("search", ui.searchDetail, {
-    onSave: item => { store.wlAdd(item); refreshSearchSaved(); },
-    onWatch: (item, s, e, win) => watchItem(item, s, e, win),
-  });
-  libDetail = new DetailPanel("library", ui.libDetail, {
-    onRemove: item => removeFromLibrary(item),
-    onWatch: (item, s, e, win) => watchItem(item, s, e, win),
-  });
-  searchGrid = new PosterGrid(ui.searchGrid, it => (it ? searchDetail.show(it) : searchDetail.clear()));
-  libGrid = new PosterGrid(ui.libGrid, it => (it ? libDetail.show(it) : libDetail.clear()));
-
-  buildGenrePopup();
-
-  ui.navSearch.onclick = () => showPage("search");
-  ui.navList.onclick = () => showPage("list");
-  ui.navSettings.onclick = openSettings;
-
-  ui.q.addEventListener("input", scheduleSearch);
-  ui.q.addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); });
-  ui.typeSel.addEventListener("change", scheduleSearch);
-  ui.ratingSel.addEventListener("change", scheduleSearch);
-  ui.genreBtn.addEventListener("click", toggleGenrePopup);
-  ui.resetBtn.onclick = resetFilters;
-  ui.moreBtn.onclick = () => fetchMore(search.token);
-  ui.noticeBtn.onclick = openSettings;
-
-  ui.libMode.addEventListener("change", applyLibFilter);
-  ui.libFilter.addEventListener("input", applyLibFilter);
-
-  ui.setShowKey.onchange = () => { ui.setKey.type = ui.setShowKey.checked ? "text" : "password"; };
-  ui.setCancel.onclick = () => ui.settingsDlg.close();
-  ui.setSave.onclick = saveSettingsFromDialog;
-  ui.btnExport.onclick = exportData;
-  ui.btnImport.onclick = () => ui.importFile.click();
-  ui.importFile.onchange = importData;
-  ui.msgOk.onclick = () => ui.msgDlg.close();
-
-  // Zavření popupu žánrů kliknutím mimo něj
-  document.addEventListener("mousedown", e => {
-    if (!ui.genrePopup.hidden && !ui.genrePopup.contains(e.target) && e.target !== ui.genreBtn) {
-      ui.genrePopup.hidden = true;
-    }
-  });
-
-  // Ctrl+F → vyhledávání
-  document.addEventListener("keydown", e => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-      e.preventDefault();
-      showPage("search");
-      ui.q.focus();
-      ui.q.select();
-    }
-  });
-
-  applyStrings();
-  searchGrid.refreshSaved(store.wlKeys());
-  showPage("search");
-  setTimeout(runSearch, 150);
+  loadState();
+  bindEvents();
+  applyI18n();
+  buildGenres();
+  buildRating();
+  paneEmpty(PANES.search);
+  paneEmpty(PANES.list);
+  if (!TMDB_API_KEY) toast(t("err_nokey"));
+  route();
 }
 
-document.addEventListener("DOMContentLoaded", init);
+init();
