@@ -69,9 +69,9 @@ async function searchOnce(q, types, genres, minRating, page, language) {
   for (const mt of types) {
     let data;
     if (q) {
-      data = await tmdbGet(`/search/${mt}`, language, { query: q, page, include_adult: "false" });
+      data = await tmdbGet(`/search/${mt}`, language, { query: q, page, include_adult: "true" });
     } else {
-      const params = { page, sort_by: "popularity.desc", include_adult: "false" };
+      const params = { page, sort_by: "popularity.desc", include_adult: "true" };
       const ids = [...new Set(genres.map((g) => GENRE_IDS[g][mt]))].sort((a, b) => a - b);
       if (ids.length) params.with_genres = ids.join(",");
       if (minRating > 0) {
