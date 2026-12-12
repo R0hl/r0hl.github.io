@@ -99,7 +99,23 @@ async function searchOnce(q, types, genres, minRating, page, language) {
   return { items: pool.map((x) => x[1]), more, unsupported: false };
 }
 
+/* IMDb ID (tt0133093) nebo odkaz na IMDb → konkrétní titul. Filtry se v tom případě neberou v úvahu. */
+const IMDB_QUERY_RE = /^(?:(?:https?:\/\/)?(?:www\.|m\.)?imdb\.com\/(?:[a-z-]+\/)?title\/)?(tt\d{7,12})(?:[\/?#].*)?$/i;
+
+async function findByImdb(id, language) {
+  const d = await tmdbGet(`/find/${id}`, language, { external_source: "imdb_id" });
+  const items = [
+    ...(d.movie_results || []).map((r) => normalize(r, "movie")),
+    ...(d.tv_results || []).map((r) => normalize(r, "tv")),
+  ];
+  const ep = (d.tv_episode_results || [])[0];   // ID jednoho dílu → ukáže celý seriál
+  if (!items.length && ep) items.push(await titleDetails("tv", ep.show_id, language));
+  return { items, next_page: 2, has_more: false, unsupported: false };
+}
+
 async function searchBatch(q, types, genres, minRating, page, language) {
+  const imdb = q.match(IMDB_QUERY_RE);
+  if (imdb) return findByImdb(imdb[1].toLowerCase(), language);
   const out = [];
   let cur = page, more = false, unsupported = false;
   for (let i = 0; i < 3; i++) {

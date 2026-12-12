@@ -4,7 +4,7 @@ const I18N = {
   cs: {
     nav_search: "Vyhledávání", nav_list: "Můj seznam", nav_watch: "Sledování", nav_settings: "Nastavení",
     credit_side: "Data a plakáty: TMDB",
-    search_ph: "Hledat film nebo seriál… (prázdné = populární tituly)",
+    search_ph: "Název filmu, seriálu nebo IMDb ID…",
     type_all: "Filmy i seriály", type_movies: "Filmy", type_tv: "Seriály",
     genres_btn: "Žánry ▾", genres_btn_n: "Žánry ({n}) ▾",
     genre_hint: "U seriálů nejsou všechny žánry – seriály s nepodporovaným žánrem se přeskočí.",
@@ -88,7 +88,7 @@ const I18N = {
   en: {
     nav_search: "Search", nav_list: "My list", nav_watch: "Watch", nav_settings: "Settings",
     credit_side: "Data and posters: TMDB",
-    search_ph: "Search for a movie or series… (empty = popular titles)",
+    search_ph: "Movie or series title, or IMDb ID…",
     type_all: "Movies & series", type_movies: "Movies", type_tv: "Series",
     genres_btn: "Genres ▾", genres_btn_n: "Genres ({n}) ▾",
     genre_hint: "Not all genres exist for series – series with an unsupported genre are skipped.",
