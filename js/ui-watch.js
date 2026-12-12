@@ -9,6 +9,7 @@ async function playItem(it, season, episode) {
     Object.assign(WATCH, {
       item: d.item, season: d.season, episode: d.episode, url: d.url,
       position: d.position, duration: d.duration, lastSave: Date.now(), finished: false, ended: false,
+      needsMatch: d.needsMatch, match: d.match,
     });
     go("watch");
   } catch (e) {
@@ -59,18 +60,31 @@ function renderWatch() {
   }
   const it = WATCH.item;
   const tv = it.media_type === "tv";
+  const prov = getProvider(S.settings.provider);
+  const needs = !!WATCH.needsMatch;
   $("wTitle").textContent = it.title || t("untitled");
   $("wMeta").textContent = [
     it.year,
     tv ? `S${WATCH.season} · E${WATCH.episode}` : fmtRuntime(it.runtime),
   ].filter(Boolean).join("  ·  ");
-  $("wOpen").href = WATCH.url;
-  $("wProvider").value = getProvider(S.settings.provider).id;
+  $("wOpen").href = needs ? "" : WATCH.url;
+  $("wOpen").hidden = needs;
+  $("wProvider").value = prov.id;
   $("wNav").hidden = !tv;
   $("wPicker").hidden = !tv;
+  $("wChangeMatch").hidden = !prov.search || needs;
+  $("playerBox").hidden = needs;
   if (tv) renderWatchPicker();
+  renderMatchBox();
 
   const player = $("player");
+  if (needs) {
+    clearTimeout(loadTimer);
+    $("playerLoading").hidden = true;
+    delete player.dataset.url;
+    player.removeAttribute("src");
+    return;
+  }
   if (player.dataset.url !== WATCH.url) {
     player.dataset.url = WATCH.url;
     $("playerLoading").hidden = false;
@@ -83,16 +97,133 @@ function renderWatch() {
 /* Rychlé přepnutí serveru přímo při sledování (uloží se i do nastavení). */
 function switchProvider(id) {
   if (!WATCH.item) return;
+  let tg;
   try {
-    const url = buildEmbedUrl(WATCH.item, WATCH.season, WATCH.episode, id, WATCH.position);
-    updateSettings({ provider: id });
-    WATCH.url = url;
+    tg = watchTarget(WATCH.item, WATCH.season, WATCH.episode, id, WATCH.position);
   } catch (e) {
     toast(errText(e));
+    renderWatch();
+    return;
   }
+  updateSettings({ provider: id });
+  Object.assign(WATCH, { url: tg.url, needsMatch: tg.needsMatch, match: tg.match });
+  resetMatch();
   renderWatch();
 }
 
+/* ── Výběr titulu u serveru se hledáním ─────────────────── */
+function resetMatch() {
+  MATCH.token++;
+  Object.assign(MATCH, { key: null, busy: false, results: null, error: "" });
+}
+
+function defaultQuery(it) {
+  return it.title || it.original_title || "";
+}
+
+function renderMatchBox() {
+  const host = $("wMatch");
+  const it = WATCH.item;
+  host.hidden = !(it && WATCH.needsMatch);
+  if (host.hidden) {
+    host.replaceChildren();
+    return;
+  }
+  const prov = getProvider(S.settings.provider);
+  const key = matchKey(prov.id, it.key);
+  if (MATCH.key !== key) {
+    matchSearch(defaultQuery(it));   // matchSearch si vykreslí sám
+    return;
+  }
+  paintMatch(host, prov);
+}
+
+async function matchSearch(query) {
+  const it = WATCH.item;
+  const prov = getProvider(S.settings.provider);
+  if (!it || !prov.search) return;
+  const tok = ++MATCH.token;
+  Object.assign(MATCH, { key: matchKey(prov.id, it.key), query, busy: true, error: "", results: null });
+  renderMatchBox();
+  try {
+    const list = cleanMatches(await prov.search(query, it.media_type, lang()), prov.limit);
+    if (tok !== MATCH.token) return;
+    Object.assign(MATCH, { busy: false, results: list });
+  } catch (e) {
+    if (tok !== MATCH.token) return;
+    console.warn("Vyhledávání na serveru selhalo:", e);
+    Object.assign(MATCH, { busy: false, error: t("match_err") });
+  }
+  renderMatchBox();
+}
+
+function paintMatch(host, prov) {
+  const input = el("input", {
+    type: "search", maxlength: "100", autocomplete: "off",
+    placeholder: t("match_ph"), "aria-label": t("match_ph"),
+  });
+  input.value = MATCH.query || "";
+  const submit = () => {
+    const q = input.value.trim().slice(0, 100);
+    if (q) matchSearch(q);
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+
+  const body = [];
+  if (MATCH.busy) body.push(el("p", { class: "muted", text: t("searching") }));
+  else if (MATCH.error) body.push(el("p", { class: "auth-msg", text: MATCH.error }));
+  else if (MATCH.results && !MATCH.results.length) body.push(el("p", { class: "muted", text: t("match_none") }));
+  else if (MATCH.results) body.push(el("div", { class: "match-list" }, ...MATCH.results.map(matchButton)));
+
+  host.replaceChildren(
+    el("div", { class: "match-title", text: t("match_title", { server: prov.name }) }),
+    el("p", { class: "muted small", text: t("match_hint") }),
+    el("div", { class: "match-search"},
+      input,
+      el("button", { class: "btn primary", type: "button", text: t("match_search"), onclick: submit })),
+    ...body,
+  );
+}
+
+function matchButton(m) {
+  const img = m.poster
+    ? el("img", { src: m.poster, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" })
+    : el("div", { class: "noimg", text: t("no_image") });
+  return el("button", {
+    class: "card", type: "button", title: m.title || "", onclick: () => chooseMatch(m),
+  },
+    el("div", { class: "poster" }, img),
+    el("div", { class: "ctitle", text: m.title || t("untitled") }),
+    el("div", { class: "cyear", text: [m.year, m.subtitle].filter(Boolean).join(" · ") || "—" }));
+}
+
+function chooseMatch(m) {
+  const it = WATCH.item;
+  if (!it) return;
+  const prov = getProvider(S.settings.provider);
+  try {
+    WATCH.url = buildEmbedUrl(it, WATCH.season, WATCH.episode, prov.id, WATCH.position, m.id);
+  } catch (e) {
+    toast(errText(e));
+    return;
+  }
+  setMatch(prov.id, it.key, m);
+  Object.assign(WATCH, { match: m, needsMatch: false });
+  resetMatch();
+  renderWatch();
+}
+
+function changeMatch() {
+  const it = WATCH.item;
+  if (!it) return;
+  const prov = getProvider(S.settings.provider);
+  clearMatch(prov.id, it.key);
+  Object.assign(WATCH, { match: null, needsMatch: true, url: "" });
+  resetMatch();
+  renderWatch();
+}
+
+/* ── Přehrávač a průběh ─────────────────────────────────── */
 function parsePlayerMessage(raw) {
   let d = raw;
   if (typeof d === "string") {

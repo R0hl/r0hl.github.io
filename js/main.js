@@ -14,6 +14,7 @@ function applyI18n() {
 
 /* Přepíše všechny texty v aktuálním jazyce bez přenačtení stránky. */
 function refreshUI() {
+  fillProviderOptions();
   applyI18n();
   buildGenres();
   buildRating();
@@ -83,6 +84,7 @@ function bindEvents() {
   $("setSave").addEventListener("click", saveSettingsForm);
   $("setClear").addEventListener("click", clearData);
   $("wProvider").addEventListener("change", (e) => switchProvider(e.target.value));
+  $("wChangeMatch").addEventListener("click", changeMatch);
   bindAuthEvents();
 
   $("player").addEventListener("load", () => {

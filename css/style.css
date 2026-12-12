@@ -300,3 +300,18 @@ input:focus, select:focus { border-color: var(--accent); }
   .player-box { width: auto; margin: 0 -12px; border-radius: 0; border-width: 1px 0; }
   .toast { bottom: calc(var(--nav-h) + 12px); width: max-content; }
 }
+
+/* ── Výběr titulu u serveru se hledáním ─────────────────── */
+.match-box {
+  display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px;
+  padding: 16px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+}
+.match-title { font-weight: 700; font-size: 16px; }
+.match-search { display: flex; gap: 8px; }
+.match-search input { flex: 1; min-width: 0; }
+.match-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.match-list .card { width: 100%; }
+@media (max-width: 1000px) {
+  .match-box { padding: 12px; margin: 0 0 12px; }
+  .match-list { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+}

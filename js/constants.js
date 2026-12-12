@@ -9,7 +9,7 @@ const CACHE_TTL_MS = 600000;
 const CACHE_MAX = 2000;
 const MAX_WATCHLIST = 50;   // limit uložených titulů na účet / prohlížeč
 const MAX_PROGRESS = 150;
-const STORE_KEYS = { settings: "kinoteka.settings", watchlist: "kinoteka.watchlist", progress: "kinoteka.progress" };
+const STORE_KEYS = { settings: "kinoteka.settings", watchlist: "kinoteka.watchlist", progress: "kinoteka.progress", matches: "kinoteka.matches" };
 
 // (interní název, id žánru pro filmy, id žánru pro seriály) – null = typ žánr nemá
 const GENRES = [
@@ -19,7 +19,7 @@ const GENRES = [
   ["Horor", 27, null], ["Hudební", 10402, null], ["Mysteriózní", 9648, 9648],
   ["Romantický", 10749, null], ["Sci-Fi", 878, 10765], ["Thriller", 53, null],
   ["Válečný", 10752, 10768], ["Western", 37, 37], ["Pro děti", null, 10762],
-  ["Reality show", null, 10764],
+  ["Reality show", null, 10764], ["Adult", "adult", "adult"],
 ];
 const GENRE_IDS = Object.fromEntries(GENRES.map(([name, m, t]) => [name, { movie: m, tv: t }]));
 const RATING_VALUES = [0, 5, 6, 6.5, 7, 7.5, 8, 8.5, 9];
@@ -41,7 +41,7 @@ const GENRE_EN = {
   "Rodinný": "Family", "Fantasy": "Fantasy", "Historický": "History", "Horor": "Horror",
   "Hudební": "Music", "Mysteriózní": "Mystery", "Romantický": "Romance", "Sci-Fi": "Sci-Fi",
   "Thriller": "Thriller", "Válečný": "War", "Western": "Western", "Pro děti": "Kids",
-  "Reality show": "Reality",
+  "Reality show": "Reality", "Dospělé": "Adult",
 };
 const EMAILS_KEY = "kinoteka.emails";
 const SYNC_DELAY_MS = 800;   // prodleva před uložením do databáze

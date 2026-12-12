@@ -15,6 +15,37 @@
  *              Název parametru zjistíš v dokumentaci serveru, např. ...?t={time}
  * Odkazy musí začínat https://.
  */
+
+async function searchAniListId(query) {
+  const gql = `query ($q: String) {
+    Page(page: 1, perPage: 8) {
+      media(search: $q, type: ANIME) {
+        id
+        title { romaji english }
+        seasonYear
+        format
+        episodes
+        coverImage { medium }
+      }
+    }
+  }`;
+  const r = await fetch("https://graphql.anilist.co", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ query: gql, variables: { q: query } }),
+  });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const d = await r.json();
+  const list = (d.data && d.data.Page && d.data.Page.media) || [];
+  return list.map((x) => ({
+    id: String(x.id),
+    title: (x.title && (x.title.english || x.title.romaji)) || "Bez názvu",
+    year: x.seasonYear ? String(x.seasonYear) : "",
+    subtitle: [x.format, x.episodes ? x.episodes + " ep" : ""].filter(Boolean).join(" · "),
+    poster: (x.coverImage && x.coverImage.medium) || "",
+  }));
+}
+
 window.KINOTEKA_PROVIDERS = [
   {
     id: "vidsrc",
@@ -39,6 +70,33 @@ window.KINOTEKA_PROVIDERS = [
     name: "2Embed",
     movie: "https://www.2embed.cc/embed/{imdb_id}",
     tv: "https://www.2embed.cc/embedtv/{imdb_id}&s={season}&e={episode}",
+  },
+  {
+    id: "ep-ova",
+    name: "EPfind (Experimental)",
+    authOnly: true,
+    limit: 20,
+    search: async (query) => {
+      const q = /\bhentai\b/i.test(query) ? query : query + " hentai";
+      const url = "https://www.eporner.com/api/v2/video/search/?query="
+        + encodeURIComponent(q) + "&per_page=20&format=json&thumbs=default";
+      const r = await fetch(url);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      const list = Array.isArray(d.videos) ? d.videos : [];
+      return list.map((x) => {
+        const poster = (x.default_thumb && x.default_thumb.src) || "";
+        return {
+          id: String(x.id),
+          title: x.title || "Bez názvu",
+          year: String(x.added || "").slice(0, 4),
+          subtitle: x.length_min ? String(x.length_min) : "",
+          poster: typeof poster === "string" && poster.startsWith("https://") ? poster : "",
+        };
+      });
+    },
+    movie: "https://www.eporner.com/embed/{id}/",
+    tv: "https://www.eporner.com/embed/{id}/",
   },
 ];
 

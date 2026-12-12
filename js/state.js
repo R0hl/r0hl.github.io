@@ -59,6 +59,8 @@ let META = { genres: GENRES.map(([name, m, tv]) => ({ name, movie: m != null, tv
 
 const SEARCH = { token: 0, busy: false, started: false, items: [], page: 1, hasMore: false, genres: new Set() };
 const WATCH = { item: null, season: 0, episode: 0, url: "", position: 0, duration: 0, lastSave: 0 };
+const MATCH = { token: 0, busy: false, key: null, query: "", results: null, error: "" };
+const MATCH_MAX = 300;
 const detailCache = new Map();
 let searchTimer = null;
 let playing = false;
@@ -147,4 +149,31 @@ function mergeLibraries(a, b) {
     watchlist: [...wl.values()].sort((x, y) => (y.added_at || 0) - (x.added_at || 0)).slice(0, MAX_WATCHLIST),
     progress: [...pr.values()].sort((x, y) => y.updated_at - x.updated_at).slice(0, MAX_PROGRESS),
   };
+}
+
+/* ── Vybrané tituly na serverech se hledáním (jen v tomto prohlížeči) ── */
+const matchKey = (prov, key) => `${prov}|${key}`;
+
+function getMatch(prov, key) {
+  const store = loadStore(STORE_KEYS.matches);
+  const v = isObj(store) ? store[matchKey(prov, key)] : null;
+  return cleanMatches([v], 1)[0] || null;
+}
+
+function setMatch(prov, key, m) {
+  const store = loadStore(STORE_KEYS.matches);
+  const obj = isObj(store) ? store : {};
+  obj[matchKey(prov, key)] = { id: m.id, title: m.title, year: m.year, poster: m.poster, t: Date.now() };
+  const kept = Object.entries(obj)
+    .filter(([, v]) => isObj(v))
+    .sort((a, b) => (b[1].t || 0) - (a[1].t || 0))
+    .slice(0, MATCH_MAX);
+  saveStore(STORE_KEYS.matches, Object.fromEntries(kept));
+}
+
+function clearMatch(prov, key) {
+  const store = loadStore(STORE_KEYS.matches);
+  if (!isObj(store)) return;
+  delete store[matchKey(prov, key)];
+  saveStore(STORE_KEYS.matches, store);
 }

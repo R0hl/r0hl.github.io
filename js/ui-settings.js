@@ -2,11 +2,12 @@
 /* ── Nastavení ──────────────────────────────────────────── */
 /* Naplní výběr serveru v nastavení i v přehrávači ze seznamu PROVIDERS (config/providers.js). */
 function fillProviderOptions() {
+  const list = availableProviders();
   for (const id of ["setProvider", "wProvider"]) {
-    $(id).replaceChildren(...PROVIDERS.map((p) => el("option", { value: p.id, text: p.name })));
+    $(id).replaceChildren(...list.map((p) => el("option", { value: p.id, text: p.name })));
   }
-  const many = PROVIDERS.length > 1;
-  $("wProviderBox").hidden = !many;   // rychlé přepínání při sledování stačí ukázat, až je z čeho vybírat
+  const many = list.length > 1;
+  $("wProviderBox").hidden = !many;
 }
 
 function renderSettings() {

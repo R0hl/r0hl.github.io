@@ -39,14 +39,17 @@ async function prepareWatch(body) {
   const position = same ? prev.position : 0;
   const duration = same ? prev.duration : 0;
   const start = S.settings.auto_resume ? position : 0;
-  const url = buildEmbedUrl(item, season, episode, null, start);
+  const target = watchTarget(item, season, episode, S.settings.provider, start);
   const rows = S.progress.filter((r) => r.item.key !== snap.key);
   rows.unshift({
     item: snap, season, episode, position, duration, finished: false, updated_at: nowSec(),
   });
   S.progress = rows.slice(0, MAX_PROGRESS);
   persistProgress();
-  return { url, item, season, episode, position: start, duration };
+  return {
+    url: target.url, needsMatch: target.needsMatch, match: target.match,
+    item, season, episode, position: start, duration,
+  };
 }
 
 function updateProgress(body) {

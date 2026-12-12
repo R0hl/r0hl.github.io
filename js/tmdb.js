@@ -62,17 +62,19 @@ function supported(mt, genres) {
 }
 
 async function searchOnce(q, types, genres, minRating, page, language) {
-  types = types.filter((mt) => supported(mt, genres));
+  const includeAdult = genres.includes("Adult") ? "true" : "false";
+  const realGenres = genres.filter((g) => g !== "Adult");
+  types = types.filter((mt) => supported(mt, realGenres));
   if (!types.length) return { items: [], more: false, unsupported: true };
   const pool = [];
   let more = false;
   for (const mt of types) {
     let data;
     if (q) {
-      data = await tmdbGet(`/search/${mt}`, language, { query: q, page, include_adult: "true" });
+      data = await tmdbGet(`/search/${mt}`, language, { query: q, page, include_adult: includeAdult });
     } else {
-      const params = { page, sort_by: "popularity.desc", include_adult: "true" };
-      const ids = [...new Set(genres.map((g) => GENRE_IDS[g][mt]))].sort((a, b) => a - b);
+      const params = { page, sort_by: "popularity.desc", include_adult: includeAdult };
+      const ids = [...new Set(realGenres.map((g) => GENRE_IDS[g][mt]))].sort((a, b) => a - b);
       if (ids.length) params.with_genres = ids.join(",");
       if (minRating > 0) {
         params["vote_average.gte"] = minRating;
@@ -84,7 +86,7 @@ async function searchOnce(q, types, genres, minRating, page, language) {
     }
     const total = toInt(data.total_pages, 1, 1, 500);
     more = more || page < total;
-    const need = genres.map((g) => GENRE_IDS[g][mt]);
+    const need = realGenres.map((g) => GENRE_IDS[g][mt]);
     for (const raw of Array.isArray(data.results) ? data.results : []) {
       if (!isObj(raw) || !("id" in raw)) continue;
       if (q) {   // u textového hledání TMDB nefiltruje – dofiltrujeme sami
