@@ -2,12 +2,12 @@
 <html lang="cs">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; frame-src https:; connect-src 'self' https://api.themoviedb.org; object-src 'none'; base-uri 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; frame-src https:; connect-src 'self' https://api.themoviedb.org https://*.supabase.co; object-src 'none'; base-uri 'self'">
   <title>Kinotéka</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <div class="app">
@@ -20,7 +20,12 @@
       <a class="nav" href="#watch" data-view="watch"><span>▶</span><span data-i18n="nav_watch"></span></a>
       <a class="nav" href="#settings" data-view="settings"><span>⚙</span><span data-i18n="nav_settings"></span></a>
     </nav>
-    <div class="side-foot" data-i18n="credit_side"></div>
+    <div class="side-foot">
+      <div class="side-account" id="sideAccount" hidden>
+        <button class="btn" id="sideAccBtn" type="button"></button>
+      </div>
+      <div class="side-credit" data-i18n="credit_side"></div>
+    </div>
   </aside>
 
   <main class="main">
@@ -96,7 +101,13 @@
               <h1 id="wTitle"></h1>
               <div class="muted" id="wMeta"></div>
             </div>
-            <a class="btn" id="wOpen" target="_blank" rel="noopener noreferrer" data-i18n="open_new_tab"></a>
+            <div class="watch-tools">
+              <label class="watch-server" id="wProviderBox">
+                <span class="muted small" data-i18n="watch_server"></span>
+                <select id="wProvider"></select>
+              </label>
+              <a class="btn" id="wOpen" target="_blank" rel="noopener noreferrer" data-i18n="open_new_tab"></a>
+            </div>
           </div>
           <div class="player-box">
             <div class="player-loading" id="playerLoading" data-i18n="player_loading"></div>
@@ -123,12 +134,31 @@
     <section class="view" id="view-settings" hidden>
       <div class="content form">
         <h1 data-i18n="settings_title"></h1>
+        <div class="account" id="setAccount" hidden>
+          <div class="section-title" data-i18n="acc_title"></div>
+          <p class="muted" id="accText"></p>
+          <div class="row">
+            <button class="btn primary" id="accLogin" type="button" data-i18n="acc_login"></button>
+            <button class="btn" id="accLogout" type="button" data-i18n="acc_logout"></button>
+          </div>
+        </div>
+        <form class="account" id="passForm" hidden>
+          <div class="section-title" data-i18n="pw_title"></div>
+          <label class="field"><span class="muted" data-i18n="pw_old"></span><span class="pw"><input id="passOld" type="password" required minlength="6" maxlength="200" autocomplete="current-password"><button class="eye" type="button" aria-label="show password">👁</button></span></label>
+          <label class="field"><span class="muted" data-i18n="pw_new"></span><span class="pw"><input id="passNew" type="password" required minlength="6" maxlength="200" autocomplete="new-password"><button class="eye" type="button" aria-label="show password">👁</button></span></label>
+          <div class="row"><button class="btn" id="passBtn" type="submit" data-i18n="pw_btn"></button></div>
+        </form>
         <label class="field">
           <span class="muted" data-i18n="lbl_lang"></span>
           <select id="setLang">
             <option value="cs-CZ" data-i18n="lang_cs"></option>
             <option value="en-US" data-i18n="lang_en"></option>
           </select>
+        </label>
+        <label class="field" id="setProviderField">
+          <span class="muted" data-i18n="lbl_provider"></span>
+          <select id="setProvider"></select>
+          <span class="muted small" data-i18n="provider_tip"></span>
         </label>
         <label class="check">
           <input type="checkbox" id="setResume">
@@ -139,7 +169,7 @@
           <button class="btn primary" id="setSave" type="button" data-i18n="btn_save"></button>
           <button class="btn danger" id="setClear" type="button" data-i18n="btn_clear"></button>
         </div>
-        <p class="muted small" data-i18n="data_note"></p>
+        <p class="muted small" id="dataNote" data-i18n="data_note"></p>
         <p class="muted small" data-i18n="credit_text"></p>
       </div>
     </section>
@@ -147,8 +177,50 @@
   </main>
 </div>
 
+<dialog class="dlg" id="authDlg">
+  <form id="authForm">
+    <div class="dlg-logo">🎬</div>
+    <h2 data-i18n="acc_login"></h2>
+    <label class="field">
+      <span class="muted" data-i18n="acc_email"></span>
+      <input id="authEmail" name="email" type="email" required autocomplete="username" maxlength="200" list="authEmails">
+      <datalist id="authEmails"></datalist>
+    </label>
+    <label class="field">
+      <span class="muted" data-i18n="acc_password"></span>
+      <span class="pw"><input id="authPass" name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password"><button class="eye" type="button" aria-label="show password">👁</button></span>
+    </label>
+    <label class="check"><input type="checkbox" id="authStay" checked><span data-i18n="acc_stay"></span></label>
+    <p class="auth-msg" id="authMsg" role="alert" hidden></p>
+    <div class="dlg-actions">
+      <button class="btn primary" id="authLogin" type="submit" data-i18n="acc_login"></button>
+      <button class="btn" id="authRegister" type="button" data-i18n="acc_register"></button>
+      <button class="btn ghost" id="authCancel" type="button" data-i18n="acc_cancel"></button>
+    </div>
+  </form>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="config.js"></script>
-<script src="app.js" defer></script>
+
+<!-- Pořadí je důležité: konfigurace → databáze → základ → logika → rozhraní → start -->
+<script src="config/config.js"></script>
+<script src="config/providers.js"></script>
+<script src="js/backend.js"></script>
+<script src="js/constants.js"></script>
+<script src="js/i18n.js"></script>
+<script src="js/utils.js"></script>
+<script src="js/model.js"></script>
+<script src="js/tmdb.js"></script>
+<script src="js/embed.js"></script>
+<script src="js/state.js"></script>
+<script src="js/actions.js"></script>
+<script src="js/series.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/ui-common.js"></script>
+<script src="js/ui-search.js"></script>
+<script src="js/ui-library.js"></script>
+<script src="js/ui-watch.js"></script>
+<script src="js/ui-settings.js"></script>
+<script src="js/main.js"></script>
 </body>
 </html>
